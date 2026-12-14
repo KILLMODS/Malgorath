@@ -1,0 +1,38 @@
+#[lang(3.0)]
+forge::entry["proj03_word_count"];
+vault<Program@1.0, System@1.0, Files@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 3: Подсчёт строк, слов и частоты слов в текстовом файле
+
+open<imm> dir_path: string := "mlg_proj03_tmp" ~cost(1) ~mem(heap);
+File->>create_dir(dir_path)->>unwrap();
+open<imm> file_path: string := Path->>join(dir_path, "article.txt") ~cost(1) ~mem(heap);
+
+open<imm> h: FileHandle := File->>open(file_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_text(h, "Malgorath надёжен и быстр\nСистемный язык и безопасная память\nMalgorath любит точные типы\n")->>unwrap();
+File->>close(h)->>unwrap();
+
+open<imm> content: string := File->>read_all_text(file_path)->>unwrap() ~cost(1) ~mem(heap);
+open<imm> lines: array<string> := content->>trim()->>split("\n") ~cost(1) ~mem(heap);
+
+open<mut> total_words: int := 0 ~cost(1) ~mem(stack);
+open<mut> freq: map<string, int> := Map->>new() ~cost(1) ~mem(heap);
+
+for (line in lines) <{
+    open<imm> words: array<string> := line->>trim()->>split(" ") ~cost(1) ~mem(heap);
+    for (w in words) <{
+        if (w->>len() > 0) <{
+            total_words := total_words + 1;
+            open<imm> prev: int := freq->>get(w)->>unwrap_or(0) ~cost(1) ~mem(stack);
+            freq->>set(w, prev + 1);
+        }>
+    }>
+}>
+
+System->>echoln(System->>format("Строк: {}, всего слов: {}, уникальных слов: {}", lines->>len(), total_words, freq->>len()));
+System->>echoln(System->>format("Слово 'Malgorath' встретилось {} раз(а)", freq->>get("Malgorath")->>unwrap_or(0)));
+
+File->>delete(file_path)->>unwrap();
+File->>delete(dir_path)->>unwrap();

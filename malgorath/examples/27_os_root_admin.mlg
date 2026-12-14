@@ -1,0 +1,17 @@
+#[lang(3.0)]
+forge::entry["os_root_admin"];
+vault<Program@1.0, System@1.0, OS@1.0>::bind;
+#[clearance(root)]
+#[budget(80)]
+
+// Пример 27: Библиотека OS (требуется #[clearance(root)] и запуск от администратора)
+
+open<imm> admin: bool := OS->>is_admin() ~cost(1) ~mem(stack);
+System->>echoln(System->>format("Запущено с правами администратора: {}", admin));
+
+open<imm> procs: result<array<map<string, string>>, SystemError> := OS->>process_list() ~cost(1) ~mem(heap);
+if (procs->>is_ok()) <{
+    System->>echoln(System->>format("Процессов в системе: {}", procs->>unwrap()->>len()));
+}> else <{
+    System->>echoln("Ошибка чтения процессов: " + procs->>err_message());
+}>

@@ -1,0 +1,11 @@
+[package]
+name = "malgorath-os"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Библиотека управления ОС с проверкой прав администратора (root) для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+sysinfo.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "malgorath-win32"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Строго 32-битный модуль проверки разрядности и платформенных вызовов для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }

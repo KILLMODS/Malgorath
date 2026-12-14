@@ -1,0 +1,327 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Malgorath",
+  "scopeName": "source.malgorath",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#prologue" },
+    { "include": "#attributes" },
+    { "include": "#seal_contracts" },
+    { "include": "#terminators" },
+    { "include": "#annotations" },
+    { "include": "#mutability" },
+    { "include": "#cast_expr" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#stdlib" },
+    { "include": "#strings" },
+    { "include": "#chars" },
+    { "include": "#numbers" },
+    { "include": "#operators" },
+    { "include": "#declarations" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.malgorath",
+          "begin": "note\\{",
+          "end": "\\}note"
+        },
+        {
+          "name": "comment.line.double-slash.malgorath",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "prologue": {
+      "patterns": [
+        {
+          "name": "keyword.control.prologue.malgorath",
+          "match": "\\bforge::entry\\b"
+        },
+        {
+          "name": "keyword.control.vault.malgorath",
+          "match": "\\bvault(?=<)"
+        },
+        {
+          "name": "keyword.control.bind.malgorath",
+          "match": "::bind\\b"
+        }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        {
+          "name": "meta.attribute.clearance.malgorath",
+          "match": "#\\[(clearance)\\((user|kernel|root)\\)\\]",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.malgorath" },
+            "2": { "name": "constant.language.clearance.malgorath" }
+          }
+        },
+        {
+          "name": "meta.attribute.budget.malgorath",
+          "match": "#\\[(budget)\\((\\d+)\\)\\]",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.malgorath" },
+            "2": { "name": "constant.numeric.budget.malgorath" }
+          }
+        },
+        {
+          "name": "meta.attribute.lang.malgorath",
+          "match": "#\\[(lang)\\(([0-9]+\\.[0-9]+)\\)\\]",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.malgorath" },
+            "2": { "name": "constant.numeric.version.malgorath" }
+          }
+        },
+        {
+          "name": "meta.attribute.danger.malgorath",
+          "match": "#\\[danger\\]"
+        }
+      ]
+    },
+    "seal_contracts": {
+      "patterns": [
+        {
+          "name": "meta.contract.seal.danger.malgorath",
+          "match": "(#danger)\\[([^\\]]+)\\]",
+          "captures": {
+            "1": { "name": "storage.modifier.danger.malgorath" },
+            "2": {
+              "patterns": [
+                {
+                  "match": "\\b(clearance|purity|depth)\\b\\s*(:)\\s*(user|kernel|root|pure|io|sys|\\d+)",
+                  "captures": {
+                    "1": { "name": "entity.other.attribute-name.malgorath" },
+                    "2": { "name": "punctuation.separator.key-value.malgorath" },
+                    "3": { "name": "constant.language.contract.malgorath" }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "meta.contract.seal.malgorath",
+          "match": "\\b(seal)\\[([^\\]]+)\\]",
+          "captures": {
+            "1": { "name": "storage.type.seal.malgorath" },
+            "2": {
+              "patterns": [
+                {
+                  "match": "\\b(purity|depth)\\b\\s*(:)\\s*(pure|io|sys|\\d+)",
+                  "captures": {
+                    "1": { "name": "entity.other.attribute-name.malgorath" },
+                    "2": { "name": "punctuation.separator.key-value.malgorath" },
+                    "3": { "name": "constant.language.contract.malgorath" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "terminators": {
+      "patterns": [
+        {
+          "name": "keyword.control.terminator.malgorath",
+          "match": "::(end|purge)\\[([A-Za-z_][A-Za-z0-9_]*)\\]",
+          "captures": {
+            "1": { "name": "keyword.control.terminator.kind.malgorath" },
+            "2": { "name": "entity.name.section.malgorath" }
+          }
+        },
+        {
+          "name": "keyword.control.fault.malgorath",
+          "match": "::(fault|finally_forge)\\b"
+        },
+        {
+          "name": "keyword.control.seal_err.malgorath",
+          "match": "::seal_err\\b"
+        }
+      ]
+    },
+    "annotations": {
+      "patterns": [
+        {
+          "name": "meta.annotation.cost.malgorath",
+          "match": "(~cost)\\((\\d+)\\)",
+          "captures": {
+            "1": { "name": "keyword.operator.cost.malgorath" },
+            "2": { "name": "constant.numeric.cost.malgorath" }
+          }
+        },
+        {
+          "name": "meta.annotation.mem.malgorath",
+          "match": "(~mem)\\((stack|heap|arena)\\)",
+          "captures": {
+            "1": { "name": "keyword.operator.mem.malgorath" },
+            "2": { "name": "constant.language.memory-tier.malgorath" }
+          }
+        }
+      ]
+    },
+    "mutability": {
+      "patterns": [
+        {
+          "name": "meta.modifier.mutability.malgorath",
+          "match": "<(imm|mut)>",
+          "captures": {
+            "1": { "name": "storage.modifier.mutability.malgorath" }
+          }
+        }
+      ]
+    },
+    "cast_expr": {
+      "patterns": [
+        {
+          "name": "meta.cast.malgorath",
+          "match": "\\b(cast)<([^>]+)>",
+          "captures": {
+            "1": { "name": "keyword.operator.cast.malgorath" },
+            "2": { "name": "support.type.cast.malgorath" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.malgorath",
+          "match": "\\b(if|else|for|while|match|branch|otherwise|loopforge|break_forge|continue_forge|forge_try|raise_fault|seal_return|arena_forge|invariant|prove)\\b"
+        },
+        {
+          "name": "keyword.other.loop-mode.malgorath",
+          "match": "#(counted|conditioned|each|infinite)\\b"
+        },
+        {
+          "name": "storage.type.malgorath",
+          "match": "\\b(rune|seal|forge|inherits)\\b"
+        },
+        {
+          "name": "storage.modifier.visibility.malgorath",
+          "match": "\\b(open|locked|guarded|in|ref|own|imm|mut)\\b"
+        },
+        {
+          "name": "constant.language.boolean.malgorath",
+          "match": "\\b(true|false|self|Some|None|Ok|Err)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.malgorath",
+          "match": "\\b(int|i8|i16|i32|i64|u8|u16|u32|u64|float|double|bool|string|vector2|vector3|matrix|complex|ptr|byte|char|void|array|bytes|map|option|result|FileHandle|seal_ref)\\b"
+        },
+        {
+          "name": "support.type.error.malgorath",
+          "match": "\\b(SystemError|IoError|MathError|ClearanceError|VisibilityError|BudgetExceededError|MutabilityError|MemoryTierError|PurityViolationError|StackDepthFault|InvariantViolationError|CastRequiredError|ArenaError|ArchitectureError|ConflictingArchitectureError|OverflowError|RuntimeError|AnyError|Fault)\\b"
+        }
+      ]
+    },
+    "stdlib": {
+      "patterns": [
+        {
+          "name": "support.class.stdlib.malgorath",
+          "match": "\\b(Program|System|Algebra|Geometry|Calculus|Complex|SystemCore|File|Path|Win|Win32|Win64|Bytes|Map)\\b"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(rune)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.rune.malgorath" },
+            "2": { "name": "entity.name.type.class.malgorath" }
+          }
+        },
+        {
+          "match": "\\b(seal)(?:\\[[^\\]]+\\]|#danger\\[[^\\]]+\\])?\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.seal.malgorath" },
+            "2": { "name": "entity.name.function.malgorath" }
+          }
+        },
+        {
+          "match": "\\b(arena_forge)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.control.arena.malgorath" },
+            "2": { "name": "entity.name.section.arena.malgorath" }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.malgorath",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.malgorath",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.malgorath",
+      "match": "'(?:\\\\.|[^'\\\\])'"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.malgorath",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.malgorath",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.malgorath",
+          "match": "\\b\\d+(?:_\\d+)*\\.\\d+(?:[eE][+-]?\\d+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.malgorath",
+          "match": "\\b\\d+(?:_\\d+)*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.method-arrow.malgorath",
+          "match": "->>"
+        },
+        {
+          "name": "keyword.operator.match-arrow.malgorath",
+          "match": "=>"
+        },
+        {
+          "name": "keyword.operator.pipeline.malgorath",
+          "match": "\\|>"
+        },
+        {
+          "name": "keyword.operator.assignment.malgorath",
+          "match": ":="
+        },
+        {
+          "name": "keyword.operator.try-propagate.malgorath",
+          "match": "\\?"
+        },
+        {
+          "name": "punctuation.section.seal-block.malgorath",
+          "match": "<\\{|\\}>"
+        },
+        {
+          "name": "keyword.operator.comparison.malgorath",
+          "match": "(==|!=|<=|>=|<<|>>|<|>|&&|\\|\\||&|\\||\\^|!)"
+        }
+      ]
+    }
+  }
+}

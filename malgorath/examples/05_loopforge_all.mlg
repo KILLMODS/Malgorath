@@ -1,0 +1,45 @@
+note{
+  Example 05: All Three loopforge Modes + Arena Memory Reclamation Inside Loop
+}note
+
+forge::entry["loopforge_all"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(50)]
+
+forge_try <{
+    System->>echo("--- loopforge#counted ---");
+    open<mut> sum_counted: int := 0 ~cost(1) ~mem(stack);
+    loopforge#counted(i: int := 1; i <= 5; i := i + 1) <{
+        sum_counted := sum_counted + i;
+        System->>echo("  i=" + cast<string>(i) + " running_sum=" + cast<string>(sum_counted));
+    }> ::end[loopforge];
+
+    System->>echo("--- loopforge#conditioned ---");
+    open<mut> x: double := 16.0 ~cost(1) ~mem(stack);
+    loopforge#conditioned(x >= 1.5) <{
+        x := x / 2.0;
+        System->>echo("  halved x=" + cast<string>(x));
+    }> ::end[loopforge];
+
+    System->>echo("--- loopforge#infinite with arena_forge & break_forge ---");
+    open<mut> tick: int := 0 ~cost(1) ~mem(stack);
+    loopforge#infinite <{
+        tick := tick + 1;
+        arena_forge tick_frame <{
+            locked<imm> msg: string := "frame=" + cast<string>(tick) ~cost(2) ~mem(arena);
+            branch (tick == 2:
+                System->>echo("  skipping " + msg);
+                continue_forge;
+            ) ::end[branch];
+            System->>echo("  executing " + msg);
+        }> ::purge[tick_frame];
+
+        branch (tick >= 4:
+            System->>echo("  breaking at tick=" + cast<string>(tick));
+            break_forge;
+        ) ::end[branch];
+    }> ::end[loopforge];
+}> ::fault(e: RuntimeError) <{
+    System->>echo("Loop runtime fault: " + e->>message());
+}> ::seal_err;

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<VSTemplate Version="3.0.0" xmlns="http://schemas.microsoft.com/developer/vstemplate/2005" Type="Project">
+  <TemplateData>
+    <Name>Malgorath Console Program</Name>
+    <Description>Консольное приложение на системном языке Malgorath v3.0</Description>
+    <ProjectType>Malgorath</ProjectType>
+    <SortOrder>10</SortOrder>
+    <CreateNewFolder>true</CreateNewFolder>
+    <DefaultName>MalgorathApp</DefaultName>
+    <ProvideDefaultName>true</ProvideDefaultName>
+    <LocationField>Enabled</LocationField>
+    <EnableLocationBrowseButton>true</EnableLocationBrowseButton>
+    <Icon>..\Resources\malgorath.ico</Icon>
+  </TemplateData>
+  <TemplateContent>
+    <Project File="MalgorathConsole.mlgproj" ReplaceParameters="true">
+      <ProjectItem ReplaceParameters="true" OpenInEditor="true">Program.mlg</ProjectItem>
+    </Project>
+  </TemplateContent>
+</VSTemplate>

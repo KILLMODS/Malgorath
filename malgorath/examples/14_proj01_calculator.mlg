@@ -1,0 +1,38 @@
+#[lang(3.0)]
+forge::entry["proj01_calculator"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(80)]
+
+// Учебный проект 1: Калькулятор с безопасной обработкой деления на ноль
+
+seal[purity: pure, depth: 8] calculate(in op: string, in a: double, in b: double): result<double, MathError> <{
+    match (op) <{
+        "+" => <{ seal_return Ok(a + b); }>
+        "-" => <{ seal_return Ok(a - b); }>
+        "*" => <{ seal_return Ok(a * b); }>
+        "/" => <{
+            if (b == 0.0) <{
+                seal_return Err("Деление на ноль недопустимо");
+            }>
+            seal_return Ok(a / b);
+        }>
+        _ => <{ seal_return Err("Неизвестная операция"); }>
+    }>
+}> ::end[calculate];
+
+open<imm> ops: array<string> := ["+", "-", "*", "/", "/"] ~cost(1) ~mem(heap);
+open<imm> lefts: array<double> := [12.0, 10.5, 6.0, 45.0, 10.0] ~cost(1) ~mem(heap);
+open<imm> rights: array<double> := [8.0, 3.5, 7.0, 9.0, 0.0] ~cost(1) ~mem(heap);
+
+for (i: int := 0; i < ops->>len(); i := i + 1) <{
+    open<imm> op: string := ops[i] ~cost(1) ~mem(heap);
+    open<imm> x: double := lefts[i] ~cost(1) ~mem(stack);
+    open<imm> y: double := rights[i] ~cost(1) ~mem(stack);
+    open<imm> res: result<double, MathError> := calculate(op, x, y) ~cost(1) ~mem(stack);
+    if (res->>is_ok()) <{
+        System->>echoln(System->>format("{} {} {} = {}", x, op, y, res->>unwrap()));
+    }> else <{
+        System->>echoln(System->>format("{} {} {} -> Ошибка: {}", x, op, y, res->>err_message()));
+    }>
+}>

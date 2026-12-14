@@ -1,0 +1,13 @@
+forge::spec Win64@1.0;
+#[lang(3.0)]
+
+note{ Строго 64-битная библиотека Win64@1.0 (требует 64-битную ОС и процессор; несовместима с Win32@1.0). }note
+
+seal [purity: pure, depth: 16, clearance: user] os_info() -> map<string, string> ~cost(10);
+seal [purity: pure, depth: 16, clearance: user] arch() -> string ~cost(3);
+seal [purity: sys, depth: 16, clearance: user] env_get(in key: string) -> option<string> ~cost(5);
+seal [purity: sys, depth: 16, clearance: user] env_set(in key: string, in val: string) -> result<void, SystemError> ~cost(6);
+seal [purity: io, depth: 16, clearance: user] current_dir() -> result<string, SystemError> ~cost(5);
+seal [purity: sys, depth: 16, clearance: user] sleep(in ms: int) -> void ~cost(10);
+seal [purity: pure, depth: 16, clearance: user] tick_ms() -> int ~cost(2);
+seal [purity: sys, depth: 16, clearance: kernel] exec(in program: string, in args: array<string>) -> result<int, SystemError> ~cost(50);

@@ -1,0 +1,55 @@
+%YAML 1.2
+---
+name: Malgorath
+file_extensions:
+  - mlg
+scope: source.malgorath
+
+contexts:
+  main:
+    - match: '//.*$'
+      scope: comment.line.double-slash.malgorath
+    - match: 'note\{'
+      scope: punctuation.definition.comment.begin.malgorath
+      push: block_comment
+    - match: '\b(forge::entry|vault|::bind|::end|::purge|::fault|::finally_forge|::seal_err)\b'
+      scope: keyword.control.prologue.malgorath
+    - match: '#\[(clearance|budget|lang|danger)\b[^\]]*\]'
+      scope: entity.other.attribute-name.malgorath
+    - match: '\b(if|else|for|while|match|branch|otherwise|loopforge|break_forge|continue_forge|forge_try|raise_fault|seal_return|arena_forge|invariant|prove)\b'
+      scope: keyword.control.malgorath
+    - match: '\b(rune|seal|forge|inherits|open|locked|guarded|in|ref|own|imm|mut)\b'
+      scope: storage.modifier.malgorath
+    - match: '\b(true|false|self|Some|None|Ok|Err)\b'
+      scope: constant.language.malgorath
+    - match: '\b(int|i8|i16|i32|i64|u8|u16|u32|u64|float|double|bool|string|vector2|vector3|matrix|complex|ptr|byte|char|void|array|bytes|map|option|result|FileHandle|seal_ref)\b'
+      scope: support.type.malgorath
+    - match: '\b(Program|System|Algebra|Geometry|Calculus|Complex|SystemCore|File|Path|Win|Win32|Win64|Bytes|Map)\b'
+      scope: support.class.stdlib.malgorath
+    - match: '(~cost|~mem)\([^)]+\)'
+      scope: keyword.operator.annotation.malgorath
+    - match: '(->>|\|>|:=|=>)'
+      scope: keyword.operator.malgorath
+    - match: '"'
+      scope: string.quoted.double.malgorath
+      push: double_string
+    - match: "'(?:\\\\.|[^'\\\\])'"
+      scope: constant.character.malgorath
+    - match: '\b(0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d+(?:_\d+)*(?:\.\d+)?)\b'
+      scope: constant.numeric.malgorath
+
+  block_comment:
+    - match: '\}note'
+      scope: punctuation.definition.comment.end.malgorath
+      pop: true
+    - match: '.'
+      scope: comment.block.malgorath
+
+  double_string:
+    - match: '\\.'
+      scope: constant.character.escape.malgorath
+    - match: '"'
+      scope: string.quoted.double.malgorath
+      pop: true
+    - match: '.'
+      scope: string.quoted.double.malgorath

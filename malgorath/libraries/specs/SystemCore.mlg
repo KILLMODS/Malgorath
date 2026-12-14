@@ -1,0 +1,8 @@
+forge::spec SystemCore@1.0;
+#[lang(3.0)]
+
+note{ Контрактная спецификация библиотеки SystemCore@1.0 (низкоуровневая диагностика оборудования и памяти). }note
+
+seal [purity: sys, depth: 16, clearance: kernel] probe_hardware() -> HardwareInfo ~cost(35);
+seal [purity: sys, depth: 16, clearance: kernel] inspect_ptr(in addr: int) -> ptr ~cost(15);
+seal [purity: sys, depth: 16, clearance: root] kernel_audit() -> map<string, string> ~cost(50);

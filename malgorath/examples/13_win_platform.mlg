@@ -1,0 +1,28 @@
+#[lang(3.0)]
+forge::entry["win_platform_demo"];
+vault<Program@1.0, System@1.0, Win@1.0>::bind;
+#[clearance(user)]
+#[budget(80)]
+
+// Универсальная библиотека Win@1.0: информация об ОС, окружение, время и таймер
+
+open<imm> info: map<string, string> := Win->>os_info() ~cost(1) ~mem(heap);
+open<imm> os_name: string := info->>get("os")->>unwrap_or("unknown") ~cost(1) ~mem(heap);
+open<imm> cpu_arch: string := info->>get("arch")->>unwrap_or("unknown") ~cost(1) ~mem(heap);
+open<imm> bits: string := info->>get("pointer_width")->>unwrap_or("64") ~cost(1) ~mem(heap);
+
+System->>echoln(System->>format("ОС={}, ЦП={}, разрядность={}-бит, Windows={}",
+    os_name, cpu_arch, bits, Win->>is_windows()));
+System->>echoln("Архитектура привязки: " + Win->>arch());
+
+Win->>env_set("MALGORATH_DEMO_VAR", "v3_ready")->>unwrap();
+open<imm> val_opt: option<string> := Win->>env_get("MALGORATH_DEMO_VAR") ~cost(1) ~mem(stack);
+System->>echoln("Переменная среды: " + val_opt->>unwrap_or("отсутствует"));
+
+open<imm> cwd: string := Win->>current_dir()->>unwrap() ~cost(1) ~mem(heap);
+System->>echoln("Текущая папка доступна, длина пути=" + cast<string>(cwd->>len()));
+
+open<imm> t0: int := Win->>tick_ms() ~cost(1) ~mem(stack);
+Win->>sleep(5);
+open<imm> t1: int := Win->>tick_ms() ~cost(1) ~mem(stack);
+System->>echoln(System->>format("Таймер до={} мс, после={} мс", t0, t1));

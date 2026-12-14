@@ -1,0 +1,15 @@
+{
+  "serverName": "Malgorath LSP v3.0",
+  "commandLine": "malgorath-lsp",
+  "fallbackCommandLine": "malgo-raf --lsp",
+  "fileMappings": [
+    {
+      "pattern": "*.mlg",
+      "languageId": "malgorath"
+    }
+  ],
+  "debugAdapter": {
+    "command": "malgo-raf",
+    "args": ["--dap"]
+  }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "malgorath-diff"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Построчное и бинарное сравнение файлов (Diff) и безопасное применение/откат патчей .mlgpatch (Patch) для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

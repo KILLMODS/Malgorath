@@ -1,0 +1,10 @@
+[package]
+name = "malgorath-log"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Система структурированного логирования с уровнями, ротацией файлов и конфигурацией через окружение для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }

@@ -1,0 +1,14 @@
+{
+  "iconDefinitions": {
+    "_mlg_file": {
+      "iconPath": "./mlg-file.png"
+    }
+  },
+  "fileExtensions": {
+    "mlg": "_mlg_file",
+    "mlgb": "_mlg_file"
+  },
+  "languageIds": {
+    "malgorath": "_mlg_file"
+  }
+}

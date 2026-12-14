@@ -1,0 +1,16 @@
+[package]
+name = "malgorath-crypto"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Современная криптография AES-256-GCM, HMAC-SHA256, PBKDF2, Argon2id и CSPRNG для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+aes-gcm.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+pbkdf2.workspace = true
+argon2.workspace = true
+rand.workspace = true

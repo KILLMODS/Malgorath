@@ -1,0 +1,10 @@
+[package]
+name = "malgorath-time"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Библиотека работы со временем, паузами, таймерами и датой для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }

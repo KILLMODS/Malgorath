@@ -1,0 +1,13 @@
+[package]
+name = "malgorath-bignum"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Длинная и точная арифметика (bigint, ratio, decimal) для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+num-bigint.workspace = true
+num-rational.workspace = true
+num-traits.workspace = true

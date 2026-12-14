@@ -1,0 +1,43 @@
+forge::spec Geometry@1.0;
+#[lang(3.0)]
+
+note{ Спецификация библиотеки Geometry@1.0 (2D и 3D геометрия, пересечения, выпуклая оболочка, преобразования). }note
+
+seal [purity: pure, depth: 32, clearance: user] distance2d(in p1: vector2, in p2: vector2) -> double ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] distance3d(in p1: vector3, in p2: vector3) -> double ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] distance_point_segment(in p: vector2, in a: vector2, in b: vector2) -> double ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] mid_point2d(in p1: vector2, in p2: vector2) -> vector2 ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] mid_point3d(in p1: vector3, in p2: vector3) -> vector3 ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] dot2d(in u: vector2, in v: vector2) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] dot3d(in u: vector3, in v: vector3) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] cross3d(in u: vector3, in v: vector3) -> vector3 ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] angle2d(in u: vector2, in v: vector2) -> double ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] angle3d(in u: vector3, in v: vector3) -> double ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] triangle_area(in a: vector2, in b: vector2, in c: vector2) -> double ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] triangle_area3d(in a: vector3, in b: vector3, in c: vector3) -> double ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] triangle_perimeter(in a: vector2, in b: vector2, in c: vector2) -> double ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] polygon_area(in points: array<vector2>) -> double ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] polygon_perimeter(in points: array<vector2>) -> double ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] circle_area(in radius: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] circle_perimeter(in radius: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] point_in_circle(in p: vector2, in center: vector2, in radius: double) -> bool ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] point_in_polygon(in p: vector2, in points: array<vector2>) -> bool ~cost(20);
+seal [purity: pure, depth: 32, clearance: user] convex_hull(in points: array<vector2>) -> array<vector2> ~cost(35);
+seal [purity: pure, depth: 32, clearance: user] volume_cube(in side: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] volume_box(in w: double, in h: double, in d: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] volume_sphere(in radius: double) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] volume_cylinder(in radius: double, in height: double) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] volume_cone(in radius: double, in height: double) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] volume_pyramid(in base_area: double, in height: double) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] intersect_lines(in p1: vector2, in p2: vector2, in p3: vector2, in p4: vector2) -> GeoResult ~cost(12);
+seal [purity: pure, depth: 32, clearance: user] intersect_segments(in p1: vector2, in p2: vector2, in p3: vector2, in p4: vector2) -> GeoResult ~cost(14);
+seal [purity: pure, depth: 32, clearance: user] intersect_circles(in c1: vector2, in r1: double, in c2: vector2, in r2: double) -> GeoResult ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] intersect_planes(in n1: vector3, in d1: double, in n2: vector3, in d2: double) -> GeoResult ~cost(18);
+seal [purity: pure, depth: 32, clearance: user] rotate2d(in p: vector2, in angle_rad: double) -> vector2 ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] scale2d(in p: vector2, in sx: double, in sy: double) -> vector2 ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] translate2d(in p: vector2, in dx: double, in dy: double) -> vector2 ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] rotate3d_x(in p: vector3, in angle_rad: double) -> vector3 ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] rotate3d_y(in p: vector3, in angle_rad: double) -> vector3 ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] rotate3d_z(in p: vector3, in angle_rad: double) -> vector3 ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] scale3d(in p: vector3, in sx: double, in sy: double, in sz: double) -> vector3 ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] translate3d(in p: vector3, in dx: double, in dy: double, in dz: double) -> vector3 ~cost(4);

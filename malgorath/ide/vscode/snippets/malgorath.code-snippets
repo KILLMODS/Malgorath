@@ -1,0 +1,112 @@
+{
+  "Malgorath Программа (v3.0)": {
+    "prefix": "mlg_program",
+    "body": [
+      "#[lang(3.0)]",
+      "forge::entry[\"${1:app_name}\"];",
+      "vault<Program@1.0, System@1.0>::bind;",
+      "#[clearance(user)]",
+      "#[budget(${2:100})]",
+      "",
+      "System->>echoln(\"${3:Привет, Malgorath v3.0!}\");",
+      ""
+    ],
+    "description": "Базовый шаблон программы Malgorath v3.0 с прологом"
+  },
+  "Ветвление if / else if / else": {
+    "prefix": "if_else",
+    "body": [
+      "if (${1:cond}) <{",
+      "    $0",
+      "}> else <{",
+      "    ",
+      "}>"
+    ],
+    "description": "Условное ветвление if / else в Malgorath v3.0"
+  },
+  "Цикл for со счётчиком": {
+    "prefix": "for_counted",
+    "body": [
+      "for (${1:i}: int := ${2:0}; ${1:i} < ${3:10}; ${1:i} := ${1:i} + 1) <{",
+      "    $0",
+      "}>"
+    ],
+    "description": "Счётный цикл for со стоимостью и шагом"
+  },
+  "Цикл for по коллекции": {
+    "prefix": "for_in",
+    "body": [
+      "for (${1:item} in ${2:collection}) <{",
+      "    $0",
+      "}>"
+    ],
+    "description": "Итерация for x in collection"
+  },
+  "Цикл while": {
+    "prefix": "while_loop",
+    "body": [
+      "while (${1:condition}) <{",
+      "    $0",
+      "}>"
+    ],
+    "description": "Цикл с предусловием while"
+  },
+  "Сопоставление match": {
+    "prefix": "match_val",
+    "body": [
+      "match (${1:value}) <{",
+      "    ${2:0} => <{",
+      "        $0",
+      "    }>",
+      "    _ => <{",
+      "        ",
+      "    }>",
+      "}>"
+    ],
+    "description": "Конструкция сопоставления с образцом match"
+  },
+  "Функция seal": {
+    "prefix": "seal_fn",
+    "body": [
+      "seal[purity: ${1|pure,io,sys|}, depth: ${2:16}] ${3:name}(in ${4:arg}: ${5:int}): ${6:int} <{",
+      "    $0",
+      "    seal_return ${4:arg};",
+      "}> ::end[${3:name}];"
+    ],
+    "description": "Объявление функции seal с контрактом"
+  },
+  "Переменная imm / mut": {
+    "prefix": "var_decl",
+    "body": [
+      "open<${1|imm,mut|}> ${2:name}: ${3:int} := ${4:0} ~cost(1) ~mem(stack);"
+    ],
+    "description": "Объявление переменной v3.0"
+  },
+  "Обработка ошибок forge_try": {
+    "prefix": "forge_try",
+    "body": [
+      "forge_try <{",
+      "    $0",
+      "}> ::fault(err: ${1:IoError}) <{",
+      "    System->>echoln(\"Ошибка: \" + err->>message());",
+      "}> ::finally_forge <{",
+      "    ",
+      "}> ::seal_err;"
+    ],
+    "description": "Каскадный перехват ошибок forge_try"
+  },
+  "Класс rune": {
+    "prefix": "rune_def",
+    "body": [
+      "rune ${1:Name}(in ${2:param}: ${3:int}) {",
+      "    open<mut> ${4:field}: ${3:int} := ${2:param} ~cost(1) ~mem(stack);",
+      "    invariant(self->>${4:field} >= 0, \"Поле не может быть отрицательным\");",
+      "",
+      "    open seal[purity: pure, depth: 8] get(): ${3:int} <{",
+      "        seal_return self->>${4:field};",
+      "    }> ::end[get];",
+      "} ::end[${1:Name}];"
+    ],
+    "description": "Объявление типа данных / класса rune с инвариантом"
+  }
+}

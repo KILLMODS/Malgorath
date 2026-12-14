@@ -1,0 +1,30 @@
+forge::spec OS@1.0;
+#[lang(3.0)]
+
+note{ Спецификация библиотеки OS@1.0 (управление ОС, только с #[clearance(root)] и правами администратора). }note
+
+seal [purity: sys, depth: 16, clearance: root] set_audit_log(in path: string) -> result<void, SystemError> ~cost(4);
+seal [purity: sys, depth: 16, clearance: root] is_admin() -> bool ~cost(2);
+seal [purity: sys, depth: 16, clearance: root] uptime() -> int ~cost(2);
+seal [purity: sys, depth: 16, clearance: root] run(in program: string, in args: array<string>, in wait: bool) -> result<map<string, string>, SystemError> ~cost(60);
+seal [purity: sys, depth: 16, clearance: root] exec(in program: string, in args: array<string>) -> result<int, SystemError> ~cost(50);
+seal [purity: sys, depth: 16, clearance: root] start(in script_path: string) -> result<int, SystemError> ~cost(80);
+seal [purity: sys, depth: 16, clearance: root] open_path(in path: string) -> result<void, SystemError> ~cost(20);
+seal [purity: sys, depth: 16, clearance: root] download(in url: string, in dest: string, in max_bytes: int) -> result<int, SystemError> ~cost(80);
+seal [purity: sys, depth: 16, clearance: root] process_list() -> result<array<map<string, string>>, SystemError> ~cost(40);
+seal [purity: sys, depth: 16, clearance: root] find_process(in query: string) -> result<array<map<string, string>>, SystemError> ~cost(40);
+seal [purity: sys, depth: 16, clearance: root] kill_process(in pid: int, in confirm: bool) -> result<void, SystemError> ~cost(30);
+seal [purity: sys, depth: 16, clearance: root] set_priority(in pid: int, in level: string) -> result<void, SystemError> ~cost(20);
+seal [purity: sys, depth: 16, clearance: root] env_get(in key: string) -> option<string> ~cost(4);
+seal [purity: sys, depth: 16, clearance: root] env_set(in key: string, in value: string) -> result<void, SystemError> ~cost(5);
+seal [purity: sys, depth: 16, clearance: root] reg_read(in hive: string, in subkey: string, in name: string) -> result<string, SystemError> ~cost(20);
+seal [purity: sys, depth: 16, clearance: root] reg_write(in hive: string, in subkey: string, in name: string, in val: string, in confirm: bool) -> result<void, SystemError> ~cost(25);
+seal [purity: sys, depth: 16, clearance: root] service_status(in name: string) -> result<string, SystemError> ~cost(20);
+seal [purity: sys, depth: 16, clearance: root] service_control(in name: string, in action: string, in confirm: bool) -> result<void, SystemError> ~cost(40);
+seal [purity: sys, depth: 16, clearance: root] read_file(in path: string) -> result<string, SystemError> ~cost(20);
+seal [purity: sys, depth: 16, clearance: root] write_file(in path: string, in text: string, in confirm: bool) -> result<int, SystemError> ~cost(25);
+seal [purity: sys, depth: 16, clearance: root] delete_file(in path: string, in confirm: bool) -> result<void, SystemError> ~cost(20);
+seal [purity: sys, depth: 16, clearance: root] shutdown(in delay_sec: int, in confirm: bool) -> result<void, SystemError> ~cost(30);
+seal [purity: sys, depth: 16, clearance: root] reboot(in delay_sec: int, in confirm: bool) -> result<void, SystemError> ~cost(30);
+seal [purity: sys, depth: 16, clearance: root] logoff(in confirm: bool) -> result<void, SystemError> ~cost(30);
+seal [purity: sys, depth: 16, clearance: root] cancel_shutdown() -> result<void, SystemError> ~cost(15);

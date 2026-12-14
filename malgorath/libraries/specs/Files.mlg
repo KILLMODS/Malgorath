@@ -1,0 +1,57 @@
+forge::spec Files@1.0;
+#[lang(3.0)]
+
+note{ Спецификация библиотеки Files@1.0 (файлы, потоки, кодировки, блокировки, пути и заголовки). }note
+
+seal [purity: io, depth: 32, clearance: user] open(in path: string, in mode: string) -> result<FileHandle, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] close(in handle: FileHandle) -> result<void, IoError> ~cost(5);
+seal [purity: io, depth: 32, clearance: user] read_all_text(in path: string) -> result<string, IoError> ~cost(25);
+seal [purity: io, depth: 32, clearance: user] read_line(in handle: FileHandle) -> result<option<string>, IoError> ~cost(10);
+seal [purity: io, depth: 32, clearance: user] read_lines(in target: FileHandle) -> result<array<string>, IoError> ~cost(20);
+seal [purity: io, depth: 32, clearance: user] read_bytes(in handle: FileHandle, in count: int) -> result<bytes, IoError> ~cost(15);
+seal [purity: io, depth: 32, clearance: user] read_to_end(in handle: FileHandle) -> result<bytes, IoError> ~cost(25);
+seal [purity: io, depth: 32, clearance: user] read_chunk(in handle: FileHandle, in chunk_size: int) -> result<option<bytes>, IoError> ~cost(15);
+seal [purity: io, depth: 32, clearance: user] is_eof(in handle: FileHandle) -> result<bool, IoError> ~cost(3);
+seal [purity: io, depth: 32, clearance: user] write_text(in handle: FileHandle, in text: string) -> result<int, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] write_bytes(in handle: FileHandle, in data: bytes) -> result<int, IoError> ~cost(15);
+seal [purity: io, depth: 32, clearance: user] write_fmt(in handle: FileHandle, in fmt: string, in args: array<string>) -> result<int, IoError> ~cost(15);
+seal [purity: io, depth: 32, clearance: user] flush(in handle: FileHandle) -> result<void, IoError> ~cost(6);
+seal [purity: io, depth: 32, clearance: user] sync(in handle: FileHandle) -> result<void, IoError> ~cost(10);
+seal [purity: io, depth: 32, clearance: user] truncate(in handle: FileHandle, in len: int) -> result<void, IoError> ~cost(8);
+seal [purity: io, depth: 32, clearance: user] set_buffering(in handle: FileHandle, in enabled: bool, in size: int) -> result<int, IoError> ~cost(4);
+seal [purity: io, depth: 32, clearance: user] seek(in handle: FileHandle, in offset: int, in origin: string) -> result<int, IoError> ~cost(5);
+seal [purity: io, depth: 32, clearance: user] tell(in handle: FileHandle) -> result<int, IoError> ~cost(4);
+seal [purity: io, depth: 32, clearance: user] size(in target: FileHandle) -> result<int, IoError> ~cost(5);
+seal [purity: io, depth: 32, clearance: user] patch_bytes(in path: string, in offset: int, in data: bytes) -> result<void, IoError> ~cost(30);
+seal [purity: io, depth: 32, clearance: user] find_bytes(in handle: FileHandle, in pattern: bytes) -> result<option<int>, IoError> ~cost(35);
+seal [purity: io, depth: 32, clearance: user] read_header(in path: string) -> result<map<string, string>, IoError> ~cost(25);
+seal [purity: io, depth: 32, clearance: user] exists(in path: string) -> result<bool, IoError> ~cost(5);
+seal [purity: io, depth: 32, clearance: user] delete(in path: string) -> result<void, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] copy(in src: string, in dst: string) -> result<int, IoError> ~cost(25);
+seal [purity: io, depth: 32, clearance: user] rename(in src: string, in dst: string) -> result<void, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] move(in src: string, in dst: string) -> result<void, IoError> ~cost(15);
+seal [purity: io, depth: 32, clearance: user] hard_link(in src: string, in dst: string) -> result<void, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] symlink(in target: string, in link_path: string) -> result<void, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] create_dir(in path: string) -> result<void, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] mkdir(in path: string) -> result<void, IoError> ~cost(12);
+seal [purity: io, depth: 32, clearance: user] list_dir(in path: string) -> result<array<string>, IoError> ~cost(20);
+seal [purity: io, depth: 32, clearance: user] walk_dir(in path: string) -> result<array<string>, IoError> ~cost(35);
+seal [purity: io, depth: 32, clearance: user] remove_dir_all(in path: string, in confirm: bool) -> result<void, IoError> ~cost(30);
+seal [purity: io, depth: 32, clearance: user] temp_file(in prefix: string) -> result<string, IoError> ~cost(10);
+seal [purity: io, depth: 32, clearance: user] temp_dir(in prefix: string) -> result<string, IoError> ~cost(10);
+seal [purity: io, depth: 32, clearance: user] lock(in handle: FileHandle, in exclusive: bool) -> result<void, IoError> ~cost(8);
+seal [purity: io, depth: 32, clearance: user] unlock(in handle: FileHandle) -> result<void, IoError> ~cost(5);
+seal [purity: io, depth: 32, clearance: user] stat(in path: string) -> result<map<string, string>, IoError> ~cost(10);
+seal [purity: io, depth: 32, clearance: user] metadata(in path: string) -> result<map<string, string>, IoError> ~cost(10);
+seal [purity: io, depth: 32, clearance: user] chmod(in path: string, in mode: int) -> result<void, IoError> ~cost(8);
+seal [purity: io, depth: 32, clearance: user] set_attrs(in path: string, in attrs: string) -> result<void, IoError> ~cost(8);
+
+note{ Модуль Path доступен вместе с Files и не требует системного допуска. }note
+seal [purity: pure, depth: 32, clearance: user] Path_join(in a: string, in b: string) -> string ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] Path_parent(in p: string) -> string ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] Path_file_name(in p: string) -> string ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] Path_extension(in p: string) -> string ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] Path_normalize(in p: string) -> string ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] Path_abs(in p: string) -> string ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] Path_rel(in base: string, in target: string) -> string ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] Path_sandbox_join(in root: string, in child: string) -> result<string, IoError> ~cost(5);

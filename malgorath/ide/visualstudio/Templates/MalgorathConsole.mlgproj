@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <ProjectGuid>{$guid1$}</ProjectGuid>
+    <RootNamespace>$safeprojectname$</RootNamespace>
+    <OutDir>bin\</OutDir>
+  </PropertyGroup>
+  <Import Project="$(MalgorathTargetsPath)\Malgorath.props" Condition="Exists('$(MalgorathTargetsPath)\Malgorath.props')" />
+  <ItemGroup>
+    <MalgorathCompile Include="Program.mlg" />
+  </ItemGroup>
+  <Import Project="$(MalgorathTargetsPath)\Malgorath.targets" Condition="Exists('$(MalgorathTargetsPath)\Malgorath.targets')" />
+</Project>

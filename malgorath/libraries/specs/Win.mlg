@@ -1,0 +1,24 @@
+forge::spec Win@1.0;
+#[lang(3.0)]
+
+note{ Универсальная библиотека чтения данных о системе Win@1.0 (32/64-бит, характеристики, процессы, uptime, включает Files). }note
+
+seal [purity: pure, depth: 16, clearance: user] os_info() -> map<string, string> ~cost(10);
+seal [purity: pure, depth: 16, clearance: user] arch() -> string ~cost(3);
+seal [purity: pure, depth: 16, clearance: user] is_windows() -> bool ~cost(1);
+seal [purity: sys, depth: 16, clearance: user] uptime() -> int ~cost(2);
+seal [purity: sys, depth: 16, clearance: user] hardware_specs() -> map<string, string> ~cost(25);
+seal [purity: sys, depth: 16, clearance: user] process_list() -> array<map<string, string>> ~cost(40);
+seal [purity: sys, depth: 16, clearance: user] env_get(in key: string) -> option<string> ~cost(5);
+seal [purity: sys, depth: 16, clearance: user] env_set(in key: string, in val: string) -> result<void, SystemError> ~cost(6);
+seal [purity: io, depth: 16, clearance: user] current_dir() -> result<string, SystemError> ~cost(5);
+seal [purity: sys, depth: 16, clearance: user] set_current_dir(in path: string) -> result<void, SystemError> ~cost(6);
+seal [purity: sys, depth: 16, clearance: user] sleep(in ms: int) -> void ~cost(10);
+seal [purity: pure, depth: 16, clearance: user] tick_ms() -> int ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] unix_ms() -> int ~cost(2);
+seal [purity: sys, depth: 16, clearance: kernel] exec(in program: string, in args: array<string>) -> result<int, SystemError> ~cost(50);
+seal [purity: sys, depth: 16, clearance: kernel] exec_capture(in program: string, in args: array<string>) -> result<map<string, string>, SystemError> ~cost(60);
+seal [purity: sys, depth: 16, clearance: user] reg_read(in hive: string, in subkey: string, in name: string) -> result<string, SystemError> ~cost(20);
+seal [purity: sys, depth: 16, clearance: user] reg_write(in hive: string, in subkey: string, in name: string, in value: string) -> result<void, SystemError> ~cost(25);
+seal [purity: sys, depth: 16, clearance: user] clipboard_get() -> result<string, SystemError> ~cost(15);
+seal [purity: sys, depth: 16, clearance: user] clipboard_set(in text: string) -> result<void, SystemError> ~cost(15);

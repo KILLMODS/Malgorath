@@ -1,0 +1,53 @@
+[package]
+name = "malgorath"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Компилятор, стековая ВМ, нативный бэкенд, декомпилятор, LSP и отладчик DAP для системного языка Malgorath v3.3"
+
+[[bin]]
+name = "malgo-raf"
+path = "src/main.rs"
+
+[[bin]]
+name = "mlg"
+path = "src/bin/mlg.rs"
+
+[[bin]]
+name = "malgorath-lsp"
+path = "src/bin/lsp.rs"
+
+[features]
+default = []
+llvm = ["dep:inkwell"]
+
+[dependencies]
+malgorath-stdlib = { path = "../libraries/stdlib" }
+malgorath-files = { path = "../libraries/files" }
+malgorath-win = { path = "../libraries/win" }
+malgorath-win32 = { path = "../libraries/win32" }
+malgorath-win64 = { path = "../libraries/win64" }
+malgorath-time = { path = "../libraries/time" }
+malgorath-os = { path = "../libraries/os" }
+malgorath-format = { path = "../libraries/format" }
+malgorath-disasm = { path = "../libraries/disasm" }
+malgorath-diff = { path = "../libraries/diff" }
+malgorath-text = { path = "../libraries/text" }
+malgorath-console = { path = "../libraries/console" }
+malgorath-process = { path = "../libraries/process" }
+malgorath-crypto = { path = "../libraries/crypto" }
+malgorath-db = { path = "../libraries/db" }
+malgorath-bignum = { path = "../libraries/bignum" }
+malgorath-log = { path = "../libraries/log" }
+malgorath-image = { path = "../libraries/image" }
+malgorath-gui = { path = "../libraries/gui" }
+nalgebra.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libloading.workspace = true
+memmap2.workspace = true
+inkwell = { version = "0.5", features = ["llvm18-0"], optional = true }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"

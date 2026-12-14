@@ -1,0 +1,16 @@
+forge::spec Calculus@1.0;
+#[lang(3.0)]
+
+note{ Спецификация библиотеки Calculus@1.0 (производные, интегралы, многочлены и ОДУ). }note
+
+seal [purity: pure, depth: 32, clearance: user] diff(in fn: seal_ref, in x: double, in h: double) -> double ~cost(20);
+seal [purity: pure, depth: 32, clearance: user] integrate(in fn: seal_ref, in a: double, in b: double, in steps: int, in method: string) -> double ~cost(50);
+seal [purity: pure, depth: 32, clearance: user] poly_derivative(in coeffs: array<double>) -> array<double> ~cost(10);
+seal [purity: pure, depth: 32, clearance: user] poly_eval(in coeffs: array<double>, in x: double) -> double ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] poly_add(in a: array<double>, in b: array<double>) -> array<double> ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] poly_sub(in a: array<double>, in b: array<double>) -> array<double> ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] poly_mul(in a: array<double>, in b: array<double>) -> array<double> ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] poly_roots(in coeffs: array<double>) -> array<complex> ~cost(40);
+seal [purity: pure, depth: 32, clearance: user] poly_format(in coeffs: array<double>) -> string ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] solve_ode(in fn: seal_ref, in x0: double, in y0: double, in x_end: double, in steps: int, in method: string) -> array<vector2> ~cost(80);
+seal [purity: pure, depth: 32, clearance: user] solve_ode_final(in fn: seal_ref, in x0: double, in y0: double, in x_end: double, in steps: int, in method: string) -> double ~cost(80);

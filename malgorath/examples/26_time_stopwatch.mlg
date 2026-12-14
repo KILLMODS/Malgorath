@@ -1,0 +1,22 @@
+#[lang(3.0)]
+forge::entry["time_stopwatch"];
+vault<Program@1.0, System@1.0, Time@1.0, Win@1.0>::bind;
+#[clearance(user)]
+#[budget(80)]
+
+// Пример 26: Библиотека Time, пауза sleep и системное время через Win
+
+open<imm> sw: int := Time->>start_stopwatch() ~cost(1) ~mem(stack);
+Time->>sleep(0.05);
+open<imm> elapsed_s: double := Time->>elapsed_stopwatch(sw) ~cost(1) ~mem(stack);
+open<imm> total_s: double := Time->>stop_stopwatch(sw) ~cost(1) ~mem(stack);
+
+open<imm> today: string := Time->>date() ~cost(1) ~mem(heap);
+open<imm> local: map<string, string> := Time->>local_info() ~cost(1) ~mem(heap);
+open<imm> future: double := Time->>add_days(Time->>now(), 7.0) ~cost(1) ~mem(stack);
+open<imm> specs: map<string, string> := Win->>hardware_specs() ~cost(1) ~mem(heap);
+open<imm> up: int := Win->>uptime() ~cost(1) ~mem(stack);
+
+System->>echoln(System->>format("Дата: {}, часовой пояс: {}", today, local["timezone"]));
+System->>echoln(System->>format("Пауза: {} с (итог {} с), uptime={} с", elapsed_s, total_s, up));
+System->>echoln(System->>format("Через 7 дней epoch={}, ядер={}", future, specs["cpu_cores"]));

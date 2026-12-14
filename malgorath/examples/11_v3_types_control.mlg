@@ -1,0 +1,67 @@
+#[lang(3.0)]
+forge::entry["v3_types_and_control"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Демонстрация v3.0: разрядные типы, char, bytes, map, option, result, ?, if/for/while/match
+
+seal[purity: pure, depth: 8] safe_div(in a: int, in b: int): result<int, MathError> <{
+    if (b == 0) <{
+        seal_return Err("Деление на ноль запрещено");
+    }>
+    seal_return Ok(a / b);
+}> ::end[safe_div];
+
+seal[purity: pure, depth: 8] compute_ratio(in x: int, in y: int): result<int, MathError> <{
+    open<imm> q: int := safe_div(x, y)? ~cost(1) ~mem(stack);
+    seal_return Ok(q * 10);
+}> ::end[compute_ratio];
+
+open<imm> small_i8: i8 := cast<i8>(42) ~cost(1) ~mem(stack);
+open<mut> byte_u8: u8 := cast<u8>(250) ~cost(1) ~mem(stack);
+open<imm> wrapped: u8 := byte_u8->>wrapping_add(10) ~cost(1) ~mem(stack);
+open<imm> ch: char := 'M' ~cost(1) ~mem(stack);
+
+System->>echoln(System->>format("i8={}, u8={}, wrapped={}, char={}", small_i8, byte_u8, wrapped, ch));
+
+open<mut> scores: map<string, int> := Map->>new() ~cost(1) ~mem(heap);
+scores->>set("Алиса", 95);
+scores->>set("Борис", 82);
+
+open<imm> alice_opt: option<int> := scores->>get("Алиса") ~cost(1) ~mem(stack);
+match (alice_opt) <{
+    Some(v) => <{
+        System->>echoln(System->>format("Оценка Алисы: {}", v));
+    }>
+    None => <{
+        System->>echoln("Оценка не найдена");
+    }>
+}>
+
+open<mut> buf: bytes := Bytes->>from_string("Malgorath") ~cost(1) ~mem(heap);
+System->>echoln(System->>format("Байтов: {}, HEX: {}", buf->>len(), buf->>to_hex()));
+
+open<mut> arr: array<int> := [5, 1, 4, 2, 3] ~cost(1) ~mem(heap);
+arr->>sort();
+open<mut> sum: int := 0 ~cost(1) ~mem(stack);
+for (x in arr) <{
+    sum := sum + x;
+}>
+System->>echoln(System->>format("Отсортировано: {}, сумма={}", arr, sum));
+
+open<mut> k: int := 3 ~cost(1) ~mem(stack);
+while (k > 0) <{
+    if (k == 2) <{
+        System->>echoln("while: середина (k=2)");
+    }> else if (k == 1) <{
+        System->>echoln("while: финиш (k=1)");
+    }> else <{
+        System->>echoln(System->>format("while: старт (k={})", k));
+    }>
+    k := k - 1;
+}>
+
+open<imm> ok_res: result<int, MathError> := compute_ratio(100, 5) ~cost(1) ~mem(stack);
+open<imm> err_res: result<int, MathError> := compute_ratio(100, 0) ~cost(1) ~mem(stack);
+System->>echoln(System->>format("ok_res={}, err_res.is_err={}", ok_res->>unwrap_or(-1), err_res->>is_err()));

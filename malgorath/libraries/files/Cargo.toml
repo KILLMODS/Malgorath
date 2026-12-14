@@ -1,0 +1,11 @@
+[package]
+name = "malgorath-files"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Библиотека безопасной работы с файлами, отображением в память (mmap), путями и заголовками для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+memmap2.workspace = true

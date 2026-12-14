@@ -1,0 +1,41 @@
+#[lang(3.0)]
+forge::entry["proj10_mini_notepad"];
+vault<Program@1.0, System@1.0, Files@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 10: Консольный мини-«Блокнот» (создание, дозапись, просмотр и удаление заметок)
+
+seal[purity: io, depth: 8] add_note(in path: string, in text: string): result<void, IoError> <{
+    open<imm> h: FileHandle := File->>open(path, "append")? ~cost(1) ~mem(stack);
+    File->>write_text(h, text + "\n")?;
+    File->>flush(h)?;
+    File->>close(h)?;
+    seal_return Ok();
+}> ::end[add_note];
+
+seal[purity: io, depth: 8] print_notes(in path: string): result<void, IoError> <{
+    open<imm> all: string := File->>read_all_text(path)? ~cost(1) ~mem(heap);
+    open<imm> lines: array<string> := all->>trim()->>split("\n") ~cost(1) ~mem(heap);
+    System->>echoln("=== Заметки мини-Блокнота ===");
+    for (i: int := 0; i < lines->>len(); i := i + 1) <{
+        System->>echoln(System->>format("{}. {}", i + 1, lines[i]));
+    }>
+    seal_return Ok();
+}> ::end[print_notes];
+
+open<imm> dir_path: string := "mlg_proj10_tmp" ~cost(1) ~mem(heap);
+File->>create_dir(dir_path)->>unwrap();
+open<imm> note_file: string := Path->>join(dir_path, "notes.txt") ~cost(1) ~mem(heap);
+
+open<imm> h_init: FileHandle := File->>open(note_file, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_text(h_init, "Купить детали для сборки\n")->>unwrap();
+File->>close(h_init)->>unwrap();
+
+add_note(note_file, "Проверить работу Malgorath v3.0")->>unwrap();
+add_note(note_file, "Запустить тесты через cargo test")->>unwrap();
+print_notes(note_file)->>unwrap();
+
+// Удаление временных файлов после демонстрации
+File->>delete(note_file)->>unwrap();
+File->>delete(dir_path)->>unwrap();

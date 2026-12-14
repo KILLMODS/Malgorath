@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildThisFileDirectory)Malgorath.props" Condition="'$(MalgorathCompilerPath)' == ''" />
+
+  <ItemGroup>
+    <AvailableItemName Include="MalgorathCompile">
+      <Targets>CompileMalgorath</Targets>
+    </AvailableItemName>
+  </ItemGroup>
+
+  <Target Name="CompileMalgorath"
+          BeforeTargets="Build"
+          Inputs="@(MalgorathCompile)"
+          Outputs="$(OutDir)%(MalgorathCompile.Filename).exe"
+          Condition="'@(MalgorathCompile)' != ''">
+    <MakeDir Directories="$(OutDir)" Condition="!Exists('$(OutDir)')" />
+
+    <PropertyGroup>
+      <_MlgCostFlag Condition="'$(MalgorathCostReport)' == 'true'">--cost-report</_MlgCostFlag>
+      <_MlgArchFlag>--target-arch=$(MalgorathTargetArch)</_MlgArchFlag>
+      <_MlgExt Condition="'$(MalgorathEmitFormat)' == 'exe'">.exe</_MlgExt>
+      <_MlgExt Condition="'$(MalgorathEmitFormat)' == 'bytecode'">.mlgb</_MlgExt>
+    </PropertyGroup>
+
+    <Message Importance="High" Text="[Malgorath v3.0] Компиляция %(MalgorathCompile.Identity) -> $(OutDir)%(MalgorathCompile.Filename)$(_MlgExt)" />
+
+    <Exec Command="&quot;$(MalgorathCompilerPath)&quot; &quot;%(MalgorathCompile.FullPath)&quot; $(_MlgCostFlag) $(_MlgArchFlag) --emit=$(MalgorathEmitFormat) -o &quot;$(OutDir)%(MalgorathCompile.Filename)$(_MlgExt)&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          CustomErrorRegularExpression="^(?&lt;FILENAME&gt;.*)\((?&lt;LINE&gt;\d+),(?&lt;COLUMN&gt;\d+)\):\s*(?&lt;CATEGORY&gt;error|ошибка|warning|предупреждение)\s+(?&lt;CODE&gt;E\d+|W\d+):\s*(?&lt;MESSAGE&gt;.*)$" />
+  </Target>
+
+  <Target Name="RunMalgorath">
+    <Exec Command="&quot;$(MalgorathCompilerPath)&quot; &quot;%(MalgorathCompile.FullPath)&quot; --target-arch=$(MalgorathTargetArch)"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+
+  <Target Name="CleanMalgorath" BeforeTargets="Clean">
+    <Delete Files="$(OutDir)%(MalgorathCompile.Filename).exe;$(OutDir)%(MalgorathCompile.Filename).mlgb"
+            Condition="'@(MalgorathCompile)' != ''" />
+  </Target>
+</Project>

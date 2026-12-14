@@ -1,0 +1,32 @@
+forge::spec Time@1.0;
+#[lang(3.0)]
+
+note{ Спецификация библиотеки Time@1.0 (паузы, таймеры, секундомер, дата/время и арифметика времени). }note
+
+seal [purity: sys, depth: 16, clearance: user] sleep(in seconds: double) -> void ~cost(5);
+seal [purity: pure, depth: 16, clearance: user] now() -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] now_ms() -> int ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] elapsed(in start: double) -> double ~cost(2);
+seal [purity: sys, depth: 16, clearance: user] start_stopwatch() -> int ~cost(3);
+seal [purity: pure, depth: 16, clearance: user] elapsed_stopwatch(in id: int) -> double ~cost(2);
+seal [purity: sys, depth: 16, clearance: user] stop_stopwatch(in id: int) -> double ~cost(3);
+seal [purity: sys, depth: 16, clearance: user] reset_stopwatch(in id: int) -> double ~cost(3);
+
+note{ Системная дата и время компьютера требуют совместного подключения Time@1.0 и Win@1.0. }note
+seal [purity: sys, depth: 16, clearance: user] local_datetime() -> string ~cost(6);
+seal [purity: sys, depth: 16, clearance: user] local_info() -> map<string, string> ~cost(8);
+seal [purity: sys, depth: 16, clearance: user] date() -> string ~cost(4);
+seal [purity: sys, depth: 16, clearance: user] time() -> string ~cost(4);
+seal [purity: sys, depth: 16, clearance: user] timezone() -> string ~cost(4);
+seal [purity: sys, depth: 16, clearance: user] weekday() -> string ~cost(4);
+seal [purity: sys, depth: 16, clearance: user] format(in pattern: string, in ts: double) -> string ~cost(6);
+
+note{ Арифметика времени. }note
+seal [purity: pure, depth: 16, clearance: user] add_seconds(in ts: double, in sec: double) -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] sub_seconds(in ts: double, in sec: double) -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] add_minutes(in ts: double, in min: double) -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] sub_minutes(in ts: double, in min: double) -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] add_days(in ts: double, in days: double) -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] sub_days(in ts: double, in days: double) -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] diff_seconds(in a: double, in b: double) -> double ~cost(2);
+seal [purity: pure, depth: 16, clearance: user] diff_days(in a: double, in b: double) -> double ~cost(2);

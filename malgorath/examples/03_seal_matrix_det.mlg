@@ -1,0 +1,40 @@
+note{
+  Example 03: Matrices, Linear Systems, Eigenvalues & Pipelines (|>)
+}note
+
+forge::entry["matrix_determinant"];
+vault<Program@1.0, System@1.0, Algebra@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+seal[purity: pure, depth: 8] ScaleDeterminant(in d: double, in gain: double): double <{
+    seal_return d * gain;
+}> ::end[ScaleDeterminant];
+
+forge_try <{
+    locked<imm> mat_a: matrix := matrix([
+        [4.0, 2.0, 1.0],
+        [0.0, 3.0, -1.0],
+        [2.0, 1.0, 5.0]
+    ]) ~cost(12) ~mem(heap);
+
+    locked<imm> rhs_b: array<double> := [11.0, 5.0, 18.0] ~cost(3) ~mem(heap);
+
+    open<imm> det_val: double := mat_a->>determinant() ~cost(15) ~mem(stack);
+    open<imm> scaled_det: double := det_val |> ScaleDeterminant(1.5) ~cost(3) ~mem(stack);
+    open<imm> sol_x: array<double> := Algebra->>solve_linear(mat_a, rhs_b) ~cost(15) ~mem(heap);
+    open<imm> inv_a: matrix := mat_a->>inverse() ~cost(15) ~mem(heap);
+    open<imm> eigs: array<complex> := Algebra->>mat_eigenvalues(mat_a) ~cost(15) ~mem(heap);
+
+    prove(det_val > 0.0, "Matrix A must be non-singular");
+
+    System->>echo("det(A)        = " + cast<string>(det_val));
+    System->>echo("scaled det(A) = " + cast<string>(scaled_det));
+    System->>echo("Solution x    = " + cast<string>(sol_x));
+    System->>echo("A^(-1)        = " + cast<string>(inv_a));
+    System->>echo("Eigenvalues   = " + cast<string>(eigs));
+}> ::fault(m: MathError) <{
+    System->>echo("Matrix math error: " + m->>message());
+}> ::fault(inv: InvariantViolationError) <{
+    System->>echo("Proof error: " + inv->>message());
+}> ::seal_err;

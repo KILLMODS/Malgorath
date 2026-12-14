@@ -1,0 +1,47 @@
+#[lang(3.0)]
+forge::entry["rune_oop_points"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(100)]
+
+// Пример 25: Классы rune, точка, конструктор, статика и массивы объектов
+
+rune Point(in start_x: int, in start_y: int) {
+    open<mut> x: int := start_x ~cost(1) ~mem(stack);
+    open<mut> y: int := start_y ~cost(1) ~mem(stack);
+    locked<imm> tag: string := "pt" ~cost(1) ~mem(heap);
+
+    open seal[purity: pure, depth: 4] origin(): Point <{
+        seal_return Point(0, 0);
+    }> ::end[origin];
+
+    open seal[purity: pure, depth: 4] set(in nx: int, in ny: int): void <{
+        x := nx;
+        y := ny;
+    }> ::end[set];
+
+    open seal[purity: pure, depth: 4] shift(in dx: int, in dy: int): void <{
+        set(self.x + dx, self.y + dy);
+    }> ::end[shift];
+
+    open seal[purity: pure, depth: 4] norm2(): int <{
+        seal_return self.x * self.x + self.y * self.y;
+    }> ::end[norm2];
+
+    open seal[purity: pure, depth: 4] describe(): string <{
+        seal_return self.tag + "(" + cast<string>(self.x) + "," + cast<string>(self.y) + ")";
+    }> ::end[describe];
+} ::end[Point];
+
+seal[purity: io, depth: 6] print_point(in p: Point): void <{
+    System->>echoln(p.describe());
+}> ::end[print_point];
+
+open<mut> position: Point := Point.origin() ~cost(2) ~mem(heap);
+position.set(10, 20);
+position.x := 5;
+position.shift(2, -5);
+print_point(position);
+
+open<mut> list: array<Point> := [Point(1, 2), forge Point(3, 4)] ~cost(2) ~mem(heap);
+System->>echoln(System->>format("norm2[1] = {}", list[1].norm2()));

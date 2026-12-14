@@ -1,0 +1,81 @@
+forge::spec Algebra@1.0;
+#[lang(3.0)]
+
+note{ Спецификация библиотеки Algebra@1.0 (арифметика, числа, матрицы, многочлены, дроби, большие числа, статистика). }note
+
+seal [purity: pure, depth: 32, clearance: user] abs(in x: double) -> double ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] sqrt(in x: double) -> double ~cost(2);
+seal [purity: pure, depth: 32, clearance: user] pow(in base: double, in exp: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] root(in x: double, in n: double) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] ln(in x: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] log(in x: double, in base: double) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] exp(in x: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] sin(in x: double) -> double ~cost(2);
+seal [purity: pure, depth: 32, clearance: user] cos(in x: double) -> double ~cost(2);
+seal [purity: pure, depth: 32, clearance: user] tan(in x: double) -> double ~cost(2);
+seal [purity: pure, depth: 32, clearance: user] asin(in x: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] acos(in x: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] atan(in x: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] atan2(in y: double, in x: double) -> double ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] floor(in x: double) -> double ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] ceil(in x: double) -> double ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] round(in x: double) -> double ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] mod(in a: int, in b: int) -> int ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] divmod(in a: int, in b: int) -> array<int> ~cost(2);
+
+seal [purity: pure, depth: 32, clearance: user] fact(in n: int) -> int ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] gcd(in a: int, in b: int) -> int ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] lcm(in a: int, in b: int) -> int ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] is_prime(in n: int) -> bool ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] next_prime(in n: int) -> int ~cost(12);
+seal [purity: pure, depth: 32, clearance: user] factorize(in n: int) -> array<int> ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] comb(in n: int, in k: int) -> int ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] perm(in n: int, in k: int) -> int ~cost(8);
+
+seal [purity: pure, depth: 32, clearance: user] dot(in a: vector3, in b: vector3) -> double ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] cross(in a: vector3, in b: vector3) -> vector3 ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] norm(in a: vector3) -> double ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] normalize(in a: vector3) -> vector3 ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] mat_add(in a: matrix, in b: matrix) -> matrix ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] mat_sub(in a: matrix, in b: matrix) -> matrix ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] mat_mul(in a: matrix, in b: matrix) -> matrix ~cost(30);
+seal [purity: pure, depth: 32, clearance: user] mat_transpose(in m: matrix) -> matrix ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] mat_det(in m: matrix) -> double ~cost(25);
+seal [purity: pure, depth: 32, clearance: user] mat_inv(in m: matrix) -> matrix ~cost(35);
+seal [purity: pure, depth: 32, clearance: user] mat_rank(in m: matrix) -> int ~cost(30);
+seal [purity: pure, depth: 32, clearance: user] mat_trace(in m: matrix) -> double ~cost(10);
+seal [purity: pure, depth: 32, clearance: user] mat_identity(in n: int) -> matrix ~cost(10);
+seal [purity: pure, depth: 32, clearance: user] mat_eigenvalues(in m: matrix) -> array<complex> ~cost(45);
+seal [purity: pure, depth: 32, clearance: user] mat_eigenvectors(in m: matrix) -> matrix ~cost(50);
+seal [purity: pure, depth: 32, clearance: user] solve_linear(in a: matrix, in b: array<double>) -> array<double> ~cost(40);
+seal [purity: pure, depth: 32, clearance: user] solve_quadratic(in a: double, in b: double, in c: double) -> array<complex> ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] solve_cubic(in a: double, in b: double, in c: double, in d: double) -> array<complex> ~cost(25);
+
+seal [purity: pure, depth: 32, clearance: user] poly_eval(in coeffs: array<double>, in x: double) -> double ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] poly_add(in a: array<double>, in b: array<double>) -> array<double> ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] poly_sub(in a: array<double>, in b: array<double>) -> array<double> ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] poly_mul(in a: array<double>, in b: array<double>) -> array<double> ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] poly_derivative(in coeffs: array<double>) -> array<double> ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] poly_roots(in coeffs: array<double>) -> array<complex> ~cost(40);
+
+seal [purity: pure, depth: 32, clearance: user] frac_simplify(in num: int, in den: int) -> array<int> ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] frac_add(in a: array<int>, in b: array<int>) -> array<int> ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] frac_sub(in a: array<int>, in b: array<int>) -> array<int> ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] frac_mul(in a: array<int>, in b: array<int>) -> array<int> ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] frac_div(in a: array<int>, in b: array<int>) -> array<int> ~cost(6);
+
+seal [purity: pure, depth: 32, clearance: user] big_add(in a: string, in b: string) -> string ~cost(10);
+seal [purity: pure, depth: 32, clearance: user] big_sub(in a: string, in b: string) -> string ~cost(10);
+seal [purity: pure, depth: 32, clearance: user] big_mul(in a: string, in b: string) -> string ~cost(20);
+seal [purity: pure, depth: 32, clearance: user] big_div(in a: string, in b: string) -> string ~cost(30);
+seal [purity: pure, depth: 32, clearance: user] big_mod(in a: string, in b: string) -> string ~cost(30);
+seal [purity: pure, depth: 32, clearance: user] big_pow(in base: string, in exp: int) -> string ~cost(40);
+seal [purity: pure, depth: 32, clearance: user] big_cmp(in a: string, in b: string) -> int ~cost(5);
+
+seal [purity: pure, depth: 32, clearance: user] sum(in xs: array<double>) -> double ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] min(in xs: array<double>) -> double ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] max(in xs: array<double>) -> double ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] mean(in xs: array<double>) -> double ~cost(10);
+seal [purity: pure, depth: 32, clearance: user] median(in xs: array<double>) -> double ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] variance(in xs: array<double>) -> double ~cost(15);
+seal [purity: pure, depth: 32, clearance: user] stddev(in xs: array<double>) -> double ~cost(15);

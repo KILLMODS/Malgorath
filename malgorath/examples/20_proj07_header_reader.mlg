@@ -1,0 +1,45 @@
+#[lang(3.0)]
+forge::entry["proj07_header_reader"];
+vault<Program@1.0, System@1.0, Files@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 7: Анализатор заголовков бинарных форматов (ELF / ZIP / PE)
+
+open<imm> dir_path: string := "mlg_proj07_tmp" ~cost(1) ~mem(heap);
+File->>create_dir(dir_path)->>unwrap();
+
+open<imm> elf_path: string := Path->>join(dir_path, "sample.elf") ~cost(1) ~mem(heap);
+open<imm> h_elf: FileHandle := File->>open(elf_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_bytes(h_elf, Bytes->>from_array([
+    0x7F, 0x45, 0x4C, 0x46, 0x02, 0x01, 0x01, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x3E, 0x00
+]))->>unwrap();
+File->>close(h_elf)->>unwrap();
+
+open<imm> zip_path: string := Path->>join(dir_path, "archive.zip") ~cost(1) ~mem(heap);
+open<imm> h_zip: FileHandle := File->>open(zip_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_bytes(h_zip, Bytes->>from_array([
+    0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+]))->>unwrap();
+File->>close(h_zip)->>unwrap();
+
+open<imm> elf_info: map<string, string> := File->>read_header(elf_path)->>unwrap() ~cost(1) ~mem(heap);
+open<imm> zip_info: map<string, string> := File->>read_header(zip_path)->>unwrap() ~cost(1) ~mem(heap);
+
+System->>echoln(System->>format("ELF: класс={}, порядок={}, арх={}",
+    elf_info->>get("class")->>unwrap_or("?"),
+    elf_info->>get("endian")->>unwrap_or("?"),
+    elf_info->>get("arch")->>unwrap_or("?")));
+System->>echoln(System->>format("ZIP: формат={}, версия={}, сжатие={}",
+    zip_info->>get("format")->>unwrap_or("?"),
+    zip_info->>get("version_needed")->>unwrap_or("?"),
+    zip_info->>get("compression")->>unwrap_or("?")));
+
+File->>delete(elf_path)->>unwrap();
+File->>delete(zip_path)->>unwrap();
+File->>delete(dir_path)->>unwrap();

@@ -1,0 +1,22 @@
+{
+  "version": "0.2.1",
+  "defaults": {},
+  "configurations": [
+    {
+      "type": "default",
+      "project": "${file}",
+      "name": "Malgorath: Запустить программу (Ctrl+F5)",
+      "exe": "cmd.exe",
+      "args": [ "/c", "chcp 65001 >nul && malgo-raf.exe \"${file}\" & echo. & pause" ],
+      "currentDir": "${fileDirname}"
+    },
+    {
+      "type": "default",
+      "project": "${file}",
+      "name": "Malgorath: Проверить синтаксис и типы (--check)",
+      "exe": "cmd.exe",
+      "args": [ "/c", "chcp 65001 >nul && malgo-raf.exe \"${file}\" --check & echo. & pause" ],
+      "currentDir": "${fileDirname}"
+    }
+  ]
+}

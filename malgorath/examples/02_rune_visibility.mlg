@@ -1,0 +1,50 @@
+note{
+  Example 02: Runes, Encapsulation (open/locked/guarded), Mutability & Invariants
+}note
+
+forge::entry["rune_visibility"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(40)]
+
+rune VaultNode(in id: int, in base_energy: double) {
+    open<imm> node_id: int := id ~cost(1) ~mem(stack);
+    locked<mut> secret_key: int := (id * 73) ^ 42 ~cost(2) ~mem(stack);
+    guarded<mut> reserve: double := base_energy ~cost(1) ~mem(stack);
+
+    invariant(self->>reserve >= 0.0, "VaultNode reserve must remain non-negative");
+
+    open seal[purity: pure, depth: 4] SealKey(): int <{
+        seal_return self->>secret_key;
+    }> ::end[SealKey];
+} ::end[VaultNode];
+
+rune ReactorNode(in id: int, in base_energy: double, in multiplier: double) inherits VaultNode(id, base_energy) {
+    open<imm> factor: double := multiplier ~cost(1) ~mem(stack);
+
+    invariant(self->>factor > 0.0, "Reactor multiplier must be strictly positive");
+
+    open seal[purity: pure, depth: 4] OutputPower(): double <{
+        seal_return self->>reserve * self->>factor;
+    }> ::end[OutputPower];
+
+    open seal[purity: pure, depth: 4] BoostReserve(in delta: double): void <{
+        self->>reserve := self->>reserve + delta;
+    }> ::end[BoostReserve];
+} ::end[ReactorNode];
+
+forge_try <{
+    open<mut> core: ReactorNode := forge ReactorNode(7, 125.5, 2.0) ~cost(6) ~mem(heap);
+    core->>BoostReserve(24.5);
+    open<imm> power: double := core->>OutputPower() ~cost(4) ~mem(stack);
+    open<imm> key_sig: int := core->>SealKey() ~cost(2) ~mem(stack);
+
+    prove(power > 299.0, "Reactor output must exceed 299.0");
+    System->>echo("Node #" + cast<string>(core->>node_id) + " key=" + cast<string>(key_sig) + " power=" + cast<string>(power));
+}> ::fault(v: VisibilityError) <{
+    System->>echo("Visibility fault: " + v->>message());
+}> ::fault(inv: InvariantViolationError) <{
+    System->>echo("Invariant broken: " + inv->>message());
+}> ::finally_forge <{
+    System->>echo("Rune audit complete.");
+}> ::seal_err;

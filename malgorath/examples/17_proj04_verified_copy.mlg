@@ -1,0 +1,41 @@
+#[lang(3.0)]
+forge::entry["proj04_verified_copy"];
+vault<Program@1.0, System@1.0, Files@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 4: Копирование файла с побайтовой сверкой контрольной суммы
+
+seal[purity: io, depth: 8] checksum(in path: string): result<int, IoError> <{
+    open<imm> h: FileHandle := File->>open(path, "read")? ~cost(1) ~mem(stack);
+    open<imm> sz: int := File->>size(h)? ~cost(1) ~mem(stack);
+    open<imm> buf: bytes := File->>read_bytes(h, sz)? ~cost(1) ~mem(heap);
+    File->>close(h)?;
+
+    open<mut> sum: int := 0 ~cost(1) ~mem(stack);
+    for (i: int := 0; i < buf->>len(); i := i + 1) <{
+        sum := (sum + cast<int>(buf->>get(i))) & 0x7FFFFFFF;
+    }>
+    seal_return Ok(sum);
+}> ::end[checksum];
+
+open<imm> dir_path: string := "mlg_proj04_tmp" ~cost(1) ~mem(heap);
+File->>create_dir(dir_path)->>unwrap();
+open<imm> src_path: string := Path->>join(dir_path, "source.bin") ~cost(1) ~mem(heap);
+open<imm> dst_path: string := Path->>join(dir_path, "backup.bin") ~cost(1) ~mem(heap);
+
+open<imm> hw: FileHandle := File->>open(src_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_bytes(hw, Bytes->>from_array([0x4D, 0x4C, 0x47, 0x03, 0x00, 0xFF, 0x10]))->>unwrap();
+File->>close(hw)->>unwrap();
+
+File->>copy(src_path, dst_path)->>unwrap();
+
+open<imm> c1: int := checksum(src_path)->>unwrap() ~cost(1) ~mem(stack);
+open<imm> c2: int := checksum(dst_path)->>unwrap() ~cost(1) ~mem(stack);
+prove(c1 == c2, "Контрольные суммы исходного файла и копии должны совпадать");
+
+System->>echoln(System->>format("Копия проверена успешно: checksum(src)={} == checksum(dst)={}", c1, c2));
+
+File->>delete(src_path)->>unwrap();
+File->>delete(dst_path)->>unwrap();
+File->>delete(dir_path)->>unwrap();

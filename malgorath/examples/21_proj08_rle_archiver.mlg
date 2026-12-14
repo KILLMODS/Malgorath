@@ -1,0 +1,47 @@
+#[lang(3.0)]
+forge::entry["proj08_rle_archiver"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 8: Простой архиватор и распаковщик методом RLE
+
+seal[purity: pure, depth: 8] rle_compress(in data: bytes): bytes <{
+    open<mut> out: bytes := Bytes->>new(0) ~cost(1) ~mem(heap);
+    open<imm> n: int := data->>len() ~cost(1) ~mem(stack);
+    open<mut> i: int := 0 ~cost(1) ~mem(stack);
+
+    while (i < n) <{
+        open<imm> val: byte := data->>get(i) ~cost(1) ~mem(stack);
+        open<mut> run: int := 1 ~cost(1) ~mem(stack);
+        while (i + run < n && run < 255 && data->>get(i + run) == val) <{
+            run := run + 1;
+        }>
+        out->>push(run);
+        out->>push(cast<int>(val));
+        i := i + run;
+    }>
+    seal_return out;
+}> ::end[rle_compress];
+
+seal[purity: pure, depth: 8] rle_decompress(in packed: bytes): bytes <{
+    open<mut> out: bytes := Bytes->>new(0) ~cost(1) ~mem(heap);
+    open<mut> i: int := 0 ~cost(1) ~mem(stack);
+    while (i + 1 < packed->>len()) <{
+        open<imm> count: int := cast<int>(packed->>get(i)) ~cost(1) ~mem(stack);
+        open<imm> val: byte := packed->>get(i + 1) ~cost(1) ~mem(stack);
+        for (k: int := 0; k < count; k := k + 1) <{
+            out->>push(cast<int>(val));
+        }>
+        i := i + 2;
+    }>
+    seal_return out;
+}> ::end[rle_decompress];
+
+open<imm> src: bytes := Bytes->>from_string("AAAAAAABBBBBCCCCCCDDDDDD") ~cost(1) ~mem(heap);
+open<imm> packed: bytes := rle_compress(src) ~cost(1) ~mem(heap);
+open<imm> restored: bytes := rle_decompress(packed) ~cost(1) ~mem(heap);
+
+prove(src->>to_string() == restored->>to_string(), "Распакованные данные должны совпадать с исходными");
+System->>echoln(System->>format("Исходный размер: {} байт -> RLE сжатый: {} байт", src->>len(), packed->>len()));
+System->>echoln("Восстановлено: " + restored->>to_string());

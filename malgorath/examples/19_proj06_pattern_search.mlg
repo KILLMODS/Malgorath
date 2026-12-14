@@ -1,0 +1,41 @@
+#[lang(3.0)]
+forge::entry["proj06_pattern_search"];
+vault<Program@1.0, System@1.0, Files@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 6: Поиск сигнатуры байтов внутри бинарного файла
+
+open<imm> dir_path: string := "mlg_proj06_tmp" ~cost(1) ~mem(heap);
+File->>create_dir(dir_path)->>unwrap();
+open<imm> data_path: string := Path->>join(dir_path, "firmware.bin") ~cost(1) ~mem(heap);
+
+open<imm> hw: FileHandle := File->>open(data_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_bytes(hw, Bytes->>from_array([0x00, 0x01, 0xDE, 0xAD, 0xBE, 0xEF, 0x22, 0x33, 0xDE, 0xAD, 0xBE, 0xEF]))->>unwrap();
+File->>close(hw)->>unwrap();
+
+open<imm> sig: bytes := Bytes->>from_array([0xDE, 0xAD, 0xBE, 0xEF]) ~cost(1) ~mem(heap);
+open<imm> hr: FileHandle := File->>open(data_path, "read")->>unwrap() ~cost(1) ~mem(stack);
+open<mut> matches: int := 0 ~cost(1) ~mem(stack);
+open<mut> cursor: int := 0 ~cost(1) ~mem(stack);
+
+loopforge#infinite <{
+    File->>seek(hr, cursor, "start")->>unwrap();
+    open<imm> found: option<int> := File->>find_bytes(hr, sig)->>unwrap() ~cost(1) ~mem(stack);
+    match (found) <{
+        Some(pos) => <{
+            System->>echoln(System->>format("Сигнатура DE AD BE EF найдена по смещению {} байт", pos));
+            matches := matches + 1;
+            cursor := pos + 1;
+        }>
+        None => <{
+            break_forge;
+        }>
+    }>
+}> ::end[loopforge];
+
+System->>echoln(System->>format("Всего совпадений: {}", matches));
+
+File->>close(hr)->>unwrap();
+File->>delete(data_path)->>unwrap();
+File->>delete(dir_path)->>unwrap();

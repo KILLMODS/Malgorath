@@ -1,0 +1,7 @@
+#[lang(3.0)]
+forge::entry["$safeprojectname$"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(100)]
+
+System->>echoln("Добро пожаловать в $safeprojectname$ на Malgorath v3.0!");

@@ -1,0 +1,34 @@
+#[lang(3.0)]
+forge::entry["proj05_hex_viewer"];
+vault<Program@1.0, System@1.0, Files@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 5: Hex-просмотрщик двоичного файла
+
+open<imm> dir_path: string := "mlg_proj05_tmp" ~cost(1) ~mem(heap);
+File->>create_dir(dir_path)->>unwrap();
+open<imm> bin_path: string := Path->>join(dir_path, "sample.bin") ~cost(1) ~mem(heap);
+
+open<imm> hw: FileHandle := File->>open(bin_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_bytes(hw, Bytes->>from_string("Malgorath-v3.0-HexDump!"))->>unwrap();
+File->>close(hw)->>unwrap();
+
+open<imm> hr: FileHandle := File->>open(bin_path, "read")->>unwrap() ~cost(1) ~mem(stack);
+open<mut> offset: int := 0 ~cost(1) ~mem(stack);
+
+System->>echoln("Смещение | Байты в шестнадцатеричном виде");
+System->>echoln("---------+-----------------------------------------------");
+
+loopforge#infinite <{
+    open<imm> chunk: bytes := File->>read_bytes(hr, 8)->>unwrap() ~cost(1) ~mem(heap);
+    if (chunk->>len() == 0) <{
+        break_forge;
+    }>
+    System->>echoln(System->>format("0x00{} | {} | '{}'", offset, chunk->>to_hex(), chunk->>to_string()));
+    offset := offset + chunk->>len();
+}> ::end[loopforge];
+
+File->>close(hr)->>unwrap();
+File->>delete(bin_path)->>unwrap();
+File->>delete(dir_path)->>unwrap();

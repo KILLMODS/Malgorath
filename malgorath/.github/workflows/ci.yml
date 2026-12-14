@@ -1,0 +1,115 @@
+name: CI - Проверка и сборка Malgorath v3.3
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version-check:
+    name: Проверка единой версии (3.3.0)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+
+      - name: Проверить файл VERSION и отсутствие устаревших версий
+        shell: python3 {0}
+        run: |
+          import pathlib, re, sys
+          ver_file = pathlib.Path("VERSION").read_text(encoding="utf-8").strip()
+          if ver_file != "3.3.0":
+              sys.exit(f"Ожидалась версия 3.3.0 в VERSION, найдено: {ver_file}")
+          bad = []
+          pat = re.compile(r'(?i)(malgorath\s+v?|#\[lang\(|version\s*[:=]\s*["\']?)(2\.0|3\.0|3\.1|3\.2)\b')
+          allow_parts = ("CHANGELOG.md", "migrate.rs", "version_consistency_test.rs", "docs/manual/38_versions_and_update.md", "target/")
+          for p in pathlib.Path(".").rglob("*"):
+              if not p.is_file() or any(part in p.as_posix() for part in allow_parts):
+                  continue
+              if p.suffix not in (".rs", ".toml", ".md", ".mlg", ".json", ".yml", ".iss", ".bat", ".sh", ".ps1", ".cs", ".vsixmanifest", ".csproj"):
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              for i, line in enumerate(txt.splitlines(), 1):
+                  if pat.search(line) and "истор" not in line.lower() and "мигр" not in line.lower() and "устарев" not in line.lower() and "compatibility" not in line.lower():
+                      bad.append(f"{p}:{i}: {line.strip()}")
+          if bad:
+              print("\n".join(bad[:50]))
+              sys.exit(f"Найдены устаревшие упоминания версии ({len(bad)})")
+
+  verify:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: Windows x86 (32-bit)
+            os: windows-latest
+            target: i686-pc-windows-msvc
+          - name: Linux x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - name: macOS arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+
+      - name: Установить Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: ${{ matrix.target }}
+
+      - name: Проверить форматирование (cargo fmt)
+        run: cargo fmt --all -- --check
+
+      - name: Проверить анализатором (cargo clippy)
+        run: cargo clippy --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
+
+      - name: Запустить тесты (cargo test)
+        run: cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Собрать релиз (cargo build --release)
+        run: cargo build --release --workspace --target ${{ matrix.target }}
+
+  ide-vscode:
+    name: Сборка расширения VS Code (.vsix)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+
+      - name: Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Собрать и упаковать .vsix
+        working-directory: ide/vscode
+        run: |
+          npm install
+          npm run compile
+          npx @vscode/vsce package
+
+  ide-visualstudio:
+    name: Сборка расширения Visual Studio (.vsix)
+    runs-on: windows-latest
+    steps:
+      - name: Получить исходный код
+        uses: actions/checkout@v4
+
+      - name: Настроить MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Восстановить пакеты и собрать VSIX
+        working-directory: ide/visualstudio
+        run: msbuild Malgorath.VSIX.sln /t:Restore,Build /p:Configuration=Release /m

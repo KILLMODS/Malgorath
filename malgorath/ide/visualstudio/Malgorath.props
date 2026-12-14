@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <MalgorathLocalRoot>$(LOCALAPPDATA)\Malgorath</MalgorathLocalRoot>
+    <MalgorathRoot Condition="'$(MalgorathRoot)' == '' and Exists('$(MalgorathLocalRoot)\bin\malgo-raf.exe')">$(MalgorathLocalRoot)</MalgorathRoot>
+    <MalgorathRoot Condition="'$(MalgorathRoot)' == '' and Exists('C:\Malgorath\bin\malgo-raf.exe')">C:\Malgorath</MalgorathRoot>
+    <MalgorathRoot Condition="'$(MalgorathRoot)' == '' and Exists('D:\Malgorath\bin\malgo-raf.exe')">D:\Malgorath</MalgorathRoot>
+    <MalgorathCompilerPath Condition="'$(MalgorathCompilerPath)' == '' and '$(MalgorathRoot)' != ''">$(MalgorathRoot)\bin\malgo-raf.exe</MalgorathCompilerPath>
+    <MalgorathCompilerPath Condition="'$(MalgorathCompilerPath)' == ''">malgo-raf.exe</MalgorathCompilerPath>
+    <MalgorathEmitFormat Condition="'$(MalgorathEmitFormat)' == ''">exe</MalgorathEmitFormat>
+    <MalgorathTargetArch Condition="'$(MalgorathTargetArch)' == ''">auto</MalgorathTargetArch>
+    <MalgorathCostReport Condition="'$(MalgorathCostReport)' == ''">true</MalgorathCostReport>
+  </PropertyGroup>
+</Project>

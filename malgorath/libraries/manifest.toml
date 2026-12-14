@@ -1,0 +1,276 @@
+# Реестр стандартных и платформенных библиотек Malgorath v3.3
+
+[workspace]
+version = "3.3.0"
+
+[libraries.Algebra]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Algebra"
+spec = "specs/Algebra.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.Geometry]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Geometry"
+spec = "specs/Geometry.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.Calculus]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Calculus"
+spec = "specs/Calculus.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.Complex]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Complex"
+spec = "specs/Complex.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.SystemCore]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "System"
+spec = "specs/SystemCore.mlg"
+arch = "universal"
+min_clearance = "kernel"
+default_purity = "sys"
+
+[libraries.Hash]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Hash"
+spec = "specs/Hash.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Compress]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Compress"
+spec = "specs/Compress.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Data]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Data"
+spec = "specs/Data.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.Random]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Random"
+spec = "specs/Random.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "sys"
+
+[libraries.Net]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Net"
+spec = "specs/Net.mlg"
+arch = "universal"
+min_clearance = "kernel"
+default_purity = "io"
+
+[libraries.Thread]
+version = "1.0"
+crate = "malgorath-stdlib"
+module = "Thread"
+spec = "specs/Thread.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "sys"
+
+[libraries.Files]
+version = "1.0"
+crate = "malgorath-files"
+module = "File, Path"
+spec = "specs/Files.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Win]
+version = "1.0"
+crate = "malgorath-win"
+module = "Win, File, Path"
+spec = "specs/Win.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "sys"
+
+[libraries.Win32]
+version = "1.0"
+crate = "malgorath-win32"
+module = "Win32"
+spec = "specs/Win32.mlg"
+arch = "x86"
+conflicts_with = ["Win64"]
+min_clearance = "user"
+default_purity = "sys"
+
+[libraries.Win64]
+version = "1.0"
+crate = "malgorath-win64"
+module = "Win64"
+spec = "specs/Win64.mlg"
+arch = "x64"
+conflicts_with = ["Win32"]
+min_clearance = "user"
+default_purity = "sys"
+
+[libraries.Time]
+version = "1.0"
+crate = "malgorath-time"
+module = "Time"
+spec = "specs/Time.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "sys"
+
+[libraries.OS]
+version = "1.0"
+crate = "malgorath-os"
+module = "OS"
+spec = "specs/OS.mlg"
+arch = "universal"
+min_clearance = "root"
+default_purity = "sys"
+
+[libraries.Mem]
+version = "1.0"
+crate = "malgorath"
+module = "Mem"
+spec = "specs/Mem.mlg"
+arch = "universal"
+min_clearance = "root"
+default_purity = "sys"
+
+[libraries.Format]
+version = "1.0"
+crate = "malgorath-format"
+module = "Format"
+spec = "specs/Format.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Disasm]
+version = "1.0"
+crate = "malgorath-disasm"
+module = "Disasm"
+spec = "specs/Disasm.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Diff]
+version = "1.0"
+crate = "malgorath-diff"
+module = "Diff, Patch"
+spec = "specs/Diff.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Text]
+version = "1.0"
+crate = "malgorath-text"
+module = "Text, Regex"
+spec = "specs/Text.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.Console]
+version = "1.0"
+crate = "malgorath-console"
+module = "Console"
+spec = "specs/Console.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Process]
+version = "1.0"
+crate = "malgorath-process"
+module = "Process"
+spec = "specs/Process.mlg"
+arch = "universal"
+min_clearance = "kernel"
+default_purity = "sys"
+
+[libraries.Crypto]
+version = "1.0"
+crate = "malgorath-crypto"
+module = "Crypto"
+spec = "specs/Crypto.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.Db]
+version = "1.0"
+crate = "malgorath-db"
+module = "Db"
+spec = "specs/Db.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.BigNum]
+version = "1.0"
+crate = "malgorath-bignum"
+module = "BigNum"
+spec = "specs/BigNum.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "pure"
+
+[libraries.Log]
+version = "1.0"
+crate = "malgorath-log"
+module = "Log"
+spec = "specs/Log.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Image]
+version = "1.0"
+crate = "malgorath-image"
+module = "Image"
+spec = "specs/Image.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Gui]
+version = "1.0"
+crate = "malgorath-gui"
+module = "Gui"
+spec = "specs/Gui.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"

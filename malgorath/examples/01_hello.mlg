@@ -1,0 +1,32 @@
+note{
+  Example 01: Strict Prologue, Cost Budget, Memory Tiers & Arena Purge
+}note
+
+forge::entry["hello_malgorath"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(24)]
+
+seal[purity: io, depth: 4] Banner(in title: string, in rev: int): void <{
+    System->>echo("[" + title + "] rev=" + cast<string>(rev));
+}> ::end[Banner];
+
+forge_try <{
+    locked<imm> greeting: string := "Hello from Malgorath v2.0 Strict Engine!" ~cost(1) ~mem(heap);
+    open<mut> build_id: int := (1 << 1) | 1 ~cost(2) ~mem(stack);
+    build_id := build_id + 1;
+
+    Banner(greeting, build_id);
+
+    arena_forge scratch_pool <{
+        locked<imm> trace_tag: string := "arena_verified" ~cost(2) ~mem(arena);
+        prove(build_id == 4, "Bitwise shift + increment must equal 4");
+        System->>echo("Arena tag: " + trace_tag);
+    }> ::purge[scratch_pool];
+}> ::fault(e: SystemError) <{
+    System->>echo("System fault: " + e->>message());
+}> ::fault(e2: InvariantViolationError) <{
+    System->>echo("Proof failure: " + e2->>message());
+}> ::finally_forge <{
+    System->>echo("Execution seal verified.");
+}> ::seal_err;

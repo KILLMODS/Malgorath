@@ -1,0 +1,24 @@
+{
+  "shell_cmd": "malgo-raf \"$file\"",
+  "file_regex": "^([^:]+):([0-9]+):([0-9]+):\\s*(.*)$",
+  "selector": "source.malgorath",
+  "encoding": "utf-8",
+  "variants": [
+    {
+      "name": "Проверить (--check)",
+      "shell_cmd": "malgo-raf \"$file\" --check"
+    },
+    {
+      "name": "Отчёт стоимости (--cost-report)",
+      "shell_cmd": "malgo-raf \"$file\" --cost-report"
+    },
+    {
+      "name": "Собрать EXE (--emit=exe)",
+      "shell_cmd": "malgo-raf \"$file\" --emit=exe"
+    },
+    {
+      "name": "Собрать байткод (--emit=bytecode)",
+      "shell_cmd": "malgo-raf \"$file\" --emit=bytecode"
+    }
+  ]
+}

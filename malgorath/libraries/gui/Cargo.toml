@@ -1,0 +1,13 @@
+[package]
+name = "malgorath-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Базовый графический интерфейс Windows (окна, кнопки, поля ввода, диалоги файлов и сообщения) для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

@@ -1,0 +1,301 @@
+{
+  "name": "malgorath-language",
+  "displayName": "Malgorath v3.1 - Поддержка языка и отладчик",
+  "description": "Подсветка синтаксиса, иконки файлов .mlg, LSP-поддержка, задачи сборки, запуск и отладчик DAP для языка Malgorath v3.1",
+  "version": "3.1.0",
+  "publisher": "malgorath-lang",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Debuggers",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onLanguage:malgorath",
+    "onDebug:malgorath",
+    "onCommand:malgorath.runFile",
+    "onCommand:malgorath.debugFile",
+    "onCommand:malgorath.openInstallGuide"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "malgorath",
+        "aliases": [
+          "Malgorath",
+          "malgorath",
+          "mlg"
+        ],
+        "extensions": [
+          ".mlg"
+        ],
+        "icon": {
+          "light": "./icons/mlg-file.png",
+          "dark": "./icons/mlg-file.png"
+        },
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "malgorath-icons",
+        "label": "Malgorath File Icons",
+        "path": "./icons/mlg-icon-theme.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "malgorath",
+        "scopeName": "source.malgorath",
+        "path": "./syntaxes/malgorath.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "malgorath",
+        "path": "./snippets/malgorath.code-snippets"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "malgorath",
+        "label": "Malgorath (DAP)",
+        "languages": [
+          "malgorath"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Путь к файлу .mlg для отладки",
+                "default": "${file}"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Рабочая папка запуска программы",
+                "default": "${fileDirname}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Аргументы командной строки программы",
+                "default": []
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Остановиться на первой исполняемой строке",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "malgorath",
+            "request": "launch",
+            "name": "Malgorath: Отладка текущего файла",
+            "program": "${file}",
+            "cwd": "${fileDirname}",
+            "stopOnEntry": false,
+            "args": []
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Malgorath: Отладка файла .mlg",
+            "description": "Запустить текущий файл Malgorath в отладчике DAP",
+            "body": {
+              "type": "malgorath",
+              "request": "launch",
+              "name": "Malgorath: Отладка файла",
+              "program": "${file}",
+              "cwd": "${fileDirname}",
+              "stopOnEntry": false
+            }
+          }
+        ]
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "malgorath",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "run",
+              "check",
+              "cost-report",
+              "build-exe",
+              "build-bytecode"
+            ],
+            "description": "Действие Malgorath (run, check, cost-report, build-exe, build-bytecode)"
+          },
+          "file": {
+            "type": "string",
+            "description": "Целевой файл .mlg"
+          }
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "malgorath.runFile",
+        "title": "Malgorath: Запустить программу (Ctrl+F5)",
+        "icon": "$(play)"
+      },
+      {
+        "command": "malgorath.debugFile",
+        "title": "Malgorath: Запустить с отладкой (F5)",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "malgorath.checkFile",
+        "title": "Malgorath: Проверить код (--check)",
+        "icon": "$(check)"
+      },
+      {
+        "command": "malgorath.costReport",
+        "title": "Malgorath: Отчёт стоимости (--cost-report)",
+        "icon": "$(dashboard)"
+      },
+      {
+        "command": "malgorath.buildExe",
+        "title": "Malgorath: Собрать EXE (--emit=exe)",
+        "icon": "$(package)"
+      },
+      {
+        "command": "malgorath.buildBytecode",
+        "title": "Malgorath: Собрать байткод (--emit=bytecode)"
+      },
+      {
+        "command": "malgorath.decompile",
+        "title": "Malgorath: Декомпилировать .mlgb (--decompile)"
+      },
+      {
+        "command": "malgorath.createLaunchJson",
+        "title": "Malgorath: Создать конфигурацию отладки launch.json"
+      },
+      {
+        "command": "malgorath.openInstallGuide",
+        "title": "Malgorath: Открыть инструкцию по установке"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "editorLangId == malgorath",
+          "command": "malgorath.runFile",
+          "group": "navigation"
+        },
+        {
+          "when": "editorLangId == malgorath",
+          "command": "malgorath.debugFile",
+          "group": "navigation"
+        },
+        {
+          "when": "editorLangId == malgorath",
+          "command": "malgorath.buildExe",
+          "group": "1_run@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "when": "editorLangId == malgorath",
+          "command": "malgorath.runFile",
+          "group": "malgorath@1"
+        },
+        {
+          "when": "editorLangId == malgorath",
+          "command": "malgorath.debugFile",
+          "group": "malgorath@2"
+        },
+        {
+          "when": "editorLangId == malgorath",
+          "command": "malgorath.checkFile",
+          "group": "malgorath@3"
+        },
+        {
+          "when": "editorLangId == malgorath",
+          "command": "malgorath.costReport",
+          "group": "malgorath@4"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "malgorath.debugFile",
+        "key": "f5",
+        "when": "editorLangId == malgorath && !inDebugMode"
+      },
+      {
+        "command": "malgorath.runFile",
+        "key": "ctrl+f5",
+        "when": "editorLangId == malgorath"
+      },
+      {
+        "command": "malgorath.buildExe",
+        "key": "ctrl+shift+b",
+        "when": "editorLangId == malgorath"
+      }
+    ],
+    "configuration": {
+      "title": "Malgorath v3.1",
+      "properties": {
+        "malgorath.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Путь к компилятору malgo-raf (если пусто, ищется в PATH и стандартной папке установки)"
+        },
+        "malgorath.compilerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Дополнительный путь к компилятору malgo-raf"
+        },
+        "malgorath.lspPath": {
+          "type": "string",
+          "default": "",
+          "description": "Путь к языковому серверу malgorath-lsp (если пусто, ищется автоматически)"
+        },
+        "malgorath.targetArch": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "x64",
+            "x86"
+          ],
+          "default": "auto",
+          "description": "Целевая архитектура проверки и сборки (--target-arch)"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^2.24.0",
+    "typescript": "^5.3.3"
+  }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "malgorath-text"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Работа со строками, регулярными выражениями (Regex) и кодировками (UTF-8, UTF-16, Windows-1251, CP866) для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+regex.workspace = true
+encoding_rs.workspace = true

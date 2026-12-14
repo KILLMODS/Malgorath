@@ -1,0 +1,11 @@
+[package]
+name = "malgorath-image"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Работа с изображениями PNG и BMP (чтение, создание, пиксели, поворот, масштабирование) для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+image.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "malgorath-process"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Управление процессами, переменными окружения, аргументами, таймаутами и сигналом Ctrl+C для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+ctrlc.workspace = true

@@ -1,0 +1,61 @@
+#[lang(3.0)]
+forge::entry["proj09_sort_benchmark"];
+vault<Program@1.0, System@1.0, Win@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Учебный проект 9: Сортировка пузырьком против быстрой сортировки с замером операций
+
+seal[purity: pure, depth: 16] bubble_sort(ref arr: array<int>): int <{
+    open<imm> n: int := arr->>len() ~cost(1) ~mem(stack);
+    open<mut> ops: int := 0 ~cost(1) ~mem(stack);
+    for (i: int := 0; i < n; i := i + 1) <{
+        for (j: int := 0; j + 1 < n - i; j := j + 1) <{
+            ops := ops + 1;
+            if (arr[j] > arr[j + 1]) <{
+                open<imm> tmp: int := arr[j] ~cost(1) ~mem(stack);
+                arr[j] := arr[j + 1];
+                arr[j + 1] := tmp;
+                ops := ops + 1;
+            }>
+        }>
+    }>
+    seal_return ops;
+}> ::end[bubble_sort];
+
+seal[purity: pure, depth: 32] quicksort(ref arr: array<int>, in lo: int, in hi: int): int <{
+    if (lo >= hi) <{
+        seal_return 1;
+    }>
+    open<imm> pivot: int := arr[hi] ~cost(1) ~mem(stack);
+    open<mut> i: int := lo ~cost(1) ~mem(stack);
+    open<mut> ops: int := 0 ~cost(1) ~mem(stack);
+
+    for (j: int := lo; j < hi; j := j + 1) <{
+        ops := ops + 1;
+        if (arr[j] <= pivot) <{
+            open<imm> tmp: int := arr[i] ~cost(1) ~mem(stack);
+            arr[i] := arr[j];
+            arr[j] := tmp;
+            i := i + 1;
+        }>
+    }>
+    open<imm> t2: int := arr[i] ~cost(1) ~mem(stack);
+    arr[i] := arr[hi];
+    arr[hi] := t2;
+
+    open<imm> ops_l: int := quicksort(arr, lo, i - 1) ~cost(1) ~mem(stack);
+    open<imm> ops_r: int := quicksort(arr, i + 1, hi) ~cost(1) ~mem(stack);
+    seal_return ops + ops_l + ops_r;
+}> ::end[quicksort];
+
+open<mut> a1: array<int> := [9, 3, 7, 1, 8, 2, 6, 4, 5, 0] ~cost(2) ~mem(heap);
+open<mut> a2: array<int> := [9, 3, 7, 1, 8, 2, 6, 4, 5, 0] ~cost(2) ~mem(heap);
+
+open<imm> t0: int := Win->>tick_ms() ~cost(1) ~mem(stack);
+open<imm> bubble_ops: int := bubble_sort(a1) ~cost(5) ~mem(stack);
+open<imm> quick_ops: int := quicksort(a2, 0, a2->>len() - 1) ~cost(3) ~mem(stack);
+open<imm> t1: int := Win->>tick_ms() ~cost(1) ~mem(stack);
+
+System->>echoln(System->>format("Пузырёк: {} (операций={})", a1, bubble_ops));
+System->>echoln(System->>format("Быстрая: {} (операций={}, время={} мс)", a2, quick_ops, t1 - t0));

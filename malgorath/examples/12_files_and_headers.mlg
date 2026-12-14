@@ -1,0 +1,61 @@
+#[lang(3.0)]
+forge::entry["files_and_headers_demo"];
+vault<Program@1.0, System@1.0, Files@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+// Работа с файлами: открытие, запись, чтение, seek/tell/size, find_bytes, patch_bytes (.bak), read_header
+
+open<imm> work_dir: string := "mlg_demo_files_tmp" ~cost(1) ~mem(heap);
+open<imm> _mk: void := File->>create_dir(work_dir)->>unwrap() ~cost(1) ~mem(stack);
+
+open<imm> txt_path: string := Path->>join(work_dir, "notes.txt") ~cost(1) ~mem(heap);
+open<imm> h_write: FileHandle := File->>open(txt_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_text(h_write, "Первая строка\nMAGIC_HERE_123\n")->>unwrap();
+File->>flush(h_write)->>unwrap();
+File->>close(h_write)->>unwrap();
+
+open<imm> h_read: FileHandle := File->>open(txt_path, "read")->>unwrap() ~cost(1) ~mem(stack);
+open<imm> sz: int := File->>size(h_read)->>unwrap() ~cost(1) ~mem(stack);
+open<imm> first_line: string := File->>read_line(h_read)->>unwrap()->>unwrap_or("") ~cost(1) ~mem(heap);
+open<imm> pos_after_line: int := File->>tell(h_read)->>unwrap() ~cost(1) ~mem(stack);
+
+File->>seek(h_read, 0, "start")->>unwrap();
+open<imm> pat: bytes := Bytes->>from_string("MAGIC") ~cost(1) ~mem(heap);
+open<imm> found_off: option<int> := File->>find_bytes(h_read, pat)->>unwrap() ~cost(1) ~mem(stack);
+File->>close(h_read)->>unwrap();
+
+System->>echoln(System->>format("Файл: {} ({} байт), pos={}", txt_path, sz, pos_after_line));
+System->>echoln(System->>format("Первая строка: {}, найдено MAGIC на смещении: {}", first_line, found_off->>unwrap_or(-1)));
+
+// Контролируемая правка байтов с обязательным созданием .bak
+open<imm> off: int := found_off->>unwrap_or(0) ~cost(1) ~mem(stack);
+open<imm> repl: bytes := Bytes->>from_string("PATCH") ~cost(1) ~mem(heap);
+File->>patch_bytes(txt_path, off, repl)->>unwrap();
+
+open<imm> bak_exists: bool := File->>exists(txt_path + ".bak")->>unwrap() ~cost(1) ~mem(stack);
+open<imm> after_patch: string := File->>read_all_text(txt_path)->>unwrap() ~cost(1) ~mem(heap);
+System->>echoln(System->>format(".bak создан={}, после правки содержит PATCH={}", bak_exists, after_patch->>contains("PATCH")));
+
+// Создание тестового PNG-заголовка и его разбор в режиме только чтения
+open<imm> png_path: string := Path->>join(work_dir, "sample.png") ~cost(1) ~mem(heap);
+open<imm> png_bytes: bytes := Bytes->>from_array([
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x80
+]) ~cost(1) ~mem(heap);
+open<imm> h_png: FileHandle := File->>open(png_path, "write")->>unwrap() ~cost(1) ~mem(stack);
+File->>write_bytes(h_png, png_bytes)->>unwrap();
+File->>close(h_png)->>unwrap();
+
+open<imm> hdr: map<string, string> := File->>read_header(png_path)->>unwrap() ~cost(1) ~mem(heap);
+System->>echoln(System->>format("Заголовок PNG: формат={}, ширина={}, высота={}",
+    hdr->>get("format")->>unwrap_or("?"),
+    hdr->>get("width")->>unwrap_or("?"),
+    hdr->>get("height")->>unwrap_or("?")));
+
+// Очистка временных файлов
+File->>delete(txt_path)->>unwrap();
+File->>delete(txt_path + ".bak")->>unwrap();
+File->>delete(png_path)->>unwrap();
+File->>delete(work_dir)->>unwrap();

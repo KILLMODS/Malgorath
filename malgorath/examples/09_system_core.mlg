@@ -1,0 +1,37 @@
+note{
+  Example 09: SystemCore Hardware & OS Diagnostics (#[clearance(kernel)] + [purity: sys])
+}note
+
+forge::entry["system_core_probe"];
+vault<Program@1.0, System@1.0, SystemCore@1.0>::bind;
+#[clearance(kernel)]
+#[budget(500)]
+
+seal#danger[clearance: kernel, purity: sys, depth: 4] ProbeHostMetrics(): void <{
+    open<imm> cpu_summary: string := SystemCore->>cpu_info()->>summary() ~cost(50) ~mem(heap);
+    open<imm> ram_summary: string := SystemCore->>ram_info()->>summary() ~cost(50) ~mem(heap);
+    open<imm> disks: array<string> := SystemCore->>disk_info() ~cost(50) ~mem(heap);
+    open<imm> dirs: array<string> := SystemCore->>system_dirs() ~cost(50) ~mem(heap);
+    open<imm> kernel_path: string := SystemCore->>kernel_info_path() ~cost(50) ~mem(heap);
+    open<imm> pid: int := SystemCore->>process_pid() ~cost(50) ~mem(stack);
+    open<imm> proc_mem: int := SystemCore->>process_memory() ~cost(50) ~mem(stack);
+
+    System->>echo("=== SystemCore Diagnostics ===");
+    System->>echo("CPU:         " + cpu_summary);
+    System->>echo("RAM:         " + ram_summary);
+    System->>echo("Kernel Path: " + kernel_path);
+    System->>echo("Process PID: " + cast<string>(pid));
+    System->>echo("Process Mem: " + cast<string>(proc_mem) + " bytes");
+    System->>echo("System Dirs: " + cast<string>(dirs));
+    System->>echo("Disks:       " + cast<string>(disks));
+}> ::end[ProbeHostMetrics];
+
+forge_try <{
+    ProbeHostMetrics();
+}> ::fault(clr: ClearanceError) <{
+    System->>echo("Clearance denied: " + clr->>message());
+}> ::fault(sys: SystemError) <{
+    System->>echo("SystemCore error: " + sys->>message());
+}> ::finally_forge <{
+    System->>echo("Kernel probe session closed.");
+}> ::seal_err;

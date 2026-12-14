@@ -1,0 +1,11 @@
+[package]
+name = "malgorath-format"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Безопасное чтение и разбор заголовков бинарных форматов PE, ELF, PNG, BMP, WAV, ZIP, JPEG, PDF для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+memmap2.workspace = true

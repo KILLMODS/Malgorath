@@ -1,0 +1,40 @@
+note{
+  Example 04: Nested branch/otherwise, Bitwise Masks & Strict Explicit Casts
+}note
+
+forge::entry["branch_nested"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(45)]
+
+seal[purity: io, depth: 8] ClassifyTelemetry(in temp: double, in pressure: double, in flags: int): string <{
+    locked<imm> masked_flags: int := (flags & 15) ^ 2 ~cost(2) ~mem(stack);
+    System->>echo("Sanitized bitflags = " + cast<string>(masked_flags));
+
+    branch (temp > 90.0:
+        branch (pressure > 120.0:
+            seal_return "CRITICAL_OVERPRESSURE";
+        ) otherwise (
+            seal_return "HIGH_TEMP_WARNING";
+        ) ::end[branch];
+    ) otherwise (
+        branch (temp < 10.0:
+            seal_return "LOW_TEMP_ALERT";
+        ) otherwise (
+            seal_return "NOMINAL_RANGE";
+        ) ::end[branch];
+    ) ::end[branch];
+}> ::end[ClassifyTelemetry];
+
+forge_try <{
+    open<imm> s1: string := ClassifyTelemetry(95.5, 130.0, 29) ~cost(6) ~mem(heap);
+    open<imm> s2: string := ClassifyTelemetry(42.0, 80.0, 12) ~cost(6) ~mem(heap);
+    open<imm> s3: string := ClassifyTelemetry(4.5, 50.0, 7) ~cost(6) ~mem(heap);
+
+    prove(s1 == "CRITICAL_OVERPRESSURE", "s1 classification mismatch");
+    System->>echo("Sensor 1: " + s1);
+    System->>echo("Sensor 2: " + s2);
+    System->>echo("Sensor 3: " + s3);
+}> ::fault(e: AnyError) <{
+    System->>echo("Telemetry fault: " + e->>message());
+}> ::seal_err;

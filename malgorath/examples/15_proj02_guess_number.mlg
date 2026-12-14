@@ -1,0 +1,33 @@
+#[lang(3.0)]
+forge::entry["proj02_guess_number"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(100)]
+
+// Учебный проект 2: Игра «Угадай число» (автоматический поиск или проверка догадки)
+
+open<imm> secret: int := 73 ~cost(1) ~mem(stack);
+open<mut> low: int := 1 ~cost(1) ~mem(stack);
+open<mut> high: int := 100 ~cost(1) ~mem(stack);
+open<mut> attempts: int := 0 ~cost(1) ~mem(stack);
+open<mut> found: bool := false ~cost(1) ~mem(stack);
+
+System->>echoln("Компьютер загадал число от 1 до 100. Начинаем поиск:");
+
+while (low <= high && !found) <{
+    attempts := attempts + 1;
+    open<imm> guess: int := (low + high) / 2 ~cost(1) ~mem(stack);
+    if (guess == secret) <{
+        System->>echoln(System->>format("Попытка {}: {} - Угадал!", attempts, guess));
+        found := true;
+    }> else if (guess < secret) <{
+        System->>echoln(System->>format("Попытка {}: {} - Маловато, беру больше.", attempts, guess));
+        low := guess + 1;
+    }> else <{
+        System->>echoln(System->>format("Попытка {}: {} - Многовато, беру меньше.", attempts, guess));
+        high := guess - 1;
+    }>
+}>
+
+prove(found, "Число должно быть найдено бинарным поиском");
+System->>echoln(System->>format("Победа за {} попыток!", attempts));

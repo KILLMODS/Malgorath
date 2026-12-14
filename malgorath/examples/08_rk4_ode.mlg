@@ -1,0 +1,35 @@
+note{
+  Example 08: Differential Equations (ODE) solved via RK4 & Euler
+}note
+
+forge::entry["rk4_ode_solver"];
+vault<Program@1.0, System@1.0, Calculus@1.0>::bind;
+#[clearance(user)]
+#[budget(120)]
+
+seal[purity: pure, depth: 16] DecayOde(in t: double, in y: double): double <{
+    seal_return -2.0 * y;
+}> ::end[DecayOde];
+
+forge_try <{
+    arena_forge ode_workspace <{
+        open<imm> y_rk4: double := Calculus->>solve_ode_final(DecayOde, 0.0, 1.0, 1.0, 200, "rk4") ~cost(25) ~mem(arena);
+        open<imm> y_euler: double := Calculus->>solve_ode_final(DecayOde, 0.0, 1.0, 1.0, 200, "euler") ~cost(25) ~mem(arena);
+        open<imm> y_exact: double := System->>math_exp(-2.0) ~cost(5) ~mem(arena);
+        open<imm> rk4_err: double := System->>math_abs(y_rk4 - y_exact) ~cost(3) ~mem(arena);
+        open<imm> euler_err: double := System->>math_abs(y_euler - y_exact) ~cost(3) ~mem(arena);
+        open<imm> trajectory: array<vector2> := Calculus->>solve_ode(DecayOde, 0.0, 1.0, 1.0, 5, "rk4") ~cost(25) ~mem(arena);
+
+        prove(rk4_err < euler_err, "RK4 error must beat Euler error");
+
+        System->>echo("ODE dy/dt = -2y, y(0) = 1 at t = 1");
+        System->>echo("Exact e^(-2) = " + cast<string>(y_exact));
+        System->>echo("RK4          = " + cast<string>(y_rk4) + " (err=" + cast<string>(rk4_err) + ")");
+        System->>echo("Euler        = " + cast<string>(y_euler) + " (err=" + cast<string>(euler_err) + ")");
+        System->>echo("Samples      = " + cast<string>(trajectory));
+    }> ::purge[ode_workspace];
+}> ::fault(e: MathError) <{
+    System->>echo("ODE solver fault: " + e->>message());
+}> ::fault(inv: InvariantViolationError) <{
+    System->>echo("Accuracy proof failed: " + inv->>message());
+}> ::seal_err;

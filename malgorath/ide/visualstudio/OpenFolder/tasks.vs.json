@@ -1,0 +1,29 @@
+{
+  "version": "0.2.1",
+  "tasks": [
+    {
+      "taskLabel": "Malgorath: Запустить активный файл (.mlg)",
+      "appliesTo": "*.mlg",
+      "type": "launch",
+      "command": "malgo-raf.exe",
+      "args": [ "${file}" ],
+      "workingDirectory": "${workspaceRoot}"
+    },
+    {
+      "taskLabel": "Malgorath: Проверить синтаксис и типы (--check)",
+      "appliesTo": "*.mlg",
+      "type": "launch",
+      "command": "malgo-raf.exe",
+      "args": [ "${file}", "--check" ],
+      "workingDirectory": "${workspaceRoot}"
+    },
+    {
+      "taskLabel": "Malgorath: Собрать EXE (--emit=exe)",
+      "appliesTo": "*.mlg",
+      "type": "launch",
+      "command": "malgo-raf.exe",
+      "args": [ "${file}", "--emit=exe", "--cost-report" ],
+      "workingDirectory": "${workspaceRoot}"
+    }
+  ]
+}

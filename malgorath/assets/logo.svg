@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#0A0C12"/>
+    </linearGradient>
+    <linearGradient id="forgeGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFB74D"/>
+      <stop offset="50%" stop-color="#FF6D00"/>
+      <stop offset="100%" stop-color="#D50000"/>
+    </linearGradient>
+    <linearGradient id="steelRune" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+  </defs>
+  <!-- Внешний восьмиугольный щит кузницы -->
+  <rect x="24" y="24" width="464" height="464" rx="88" fill="url(#bgGrad)" stroke="url(#forgeGold)" stroke-width="18"/>
+  <!-- Внутренняя руническая рамка -->
+  <polygon points="256,66 416,158 416,354 256,446 96,354 96,158" fill="none" stroke="#2D3748" stroke-width="10"/>
+  <!-- Стилизованная руна M (Malgorath) - монолитная наковальня и искра -->
+  <path d="M132 372 L132 152 L176 152 L256 266 L336 152 L380 152 L380 372 L334 372 L334 228 L256 334 L178 228 L178 372 Z" fill="url(#steelRune)"/>
+  <!-- Огненная искра / кристалл ядра в центре руны -->
+  <polygon points="256,102 288,154 256,206 224,154" fill="url(#forgeGold)"/>
+  <!-- Надсечка байткода в основании -->
+  <rect x="196" y="392" width="120" height="16" rx="8" fill="url(#forgeGold)"/>
+</svg>

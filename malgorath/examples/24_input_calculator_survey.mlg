@@ -1,0 +1,18 @@
+#[lang(3.0)]
+forge::entry["input_interactive"];
+vault<Program@1.0, System@1.0>::bind;
+#[clearance(user)]
+#[budget(80)]
+
+// Пример 24: Консольный ввод (анкета и калькулятор)
+
+open<imm> name: string := System->>input("Как вас зовут? ") ~cost(1) ~mem(heap);
+open<imm> a: double := System->>input_double("Первое число: ", true) ~cost(1) ~mem(stack);
+open<imm> b: double := System->>input_double("Второе число: ", true) ~cost(1) ~mem(stack);
+open<imm> show_mul: bool := System->>input_bool("Показать произведение (да/нет)? ", true) ~cost(1) ~mem(stack);
+
+System->>echoln(System->>format("Привет, {}!", name));
+System->>echoln(System->>format("Сумма = {}", a + b));
+if (show_mul) <{
+    System->>echoln(System->>format("Произведение = {}", a * b));
+}>

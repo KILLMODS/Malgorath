@@ -1,0 +1,25 @@
+forge::spec Complex@1.0;
+#[lang(3.0)]
+
+note{ Спецификация библиотеки Complex@1.0 (комплексная арифметика, корни, экспонента и БПФ). }note
+
+seal [purity: pure, depth: 32, clearance: user] new(in re: double, in im: double) -> complex ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] from_polar(in r: double, in theta: double) -> complex ~cost(3);
+seal [purity: pure, depth: 32, clearance: user] add(in a: complex, in b: complex) -> complex ~cost(2);
+seal [purity: pure, depth: 32, clearance: user] sub(in a: complex, in b: complex) -> complex ~cost(2);
+seal [purity: pure, depth: 32, clearance: user] mul(in a: complex, in b: complex) -> complex ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] div(in a: complex, in b: complex) -> complex ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] neg(in a: complex) -> complex ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] modulus(in a: complex) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] magnitude(in a: complex) -> double ~cost(4);
+seal [purity: pure, depth: 32, clearance: user] argument(in a: complex) -> double ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] phase(in a: complex) -> double ~cost(5);
+seal [purity: pure, depth: 32, clearance: user] to_polar(in a: complex) -> vector2 ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] re(in a: complex) -> double ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] im(in a: complex) -> double ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] conj(in a: complex) -> complex ~cost(1);
+seal [purity: pure, depth: 32, clearance: user] pow(in a: complex, in n: double) -> complex ~cost(8);
+seal [purity: pure, depth: 32, clearance: user] sqrt(in a: complex) -> complex ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] exp(in a: complex) -> complex ~cost(6);
+seal [purity: pure, depth: 32, clearance: user] ln(in a: complex) -> complex ~cost(6);
+seal [purity: pure, depth: 64, clearance: user] fft(in signal: array<double>) -> array<complex> ~cost(120);

@@ -1,0 +1,16 @@
+[$RootKey$\Languages\File Extensions\.mlg]
+@="{8f1c9a20-4b3e-4e89-9a01-7c6d4e5a1002}"
+"DisplayName"="Файл исходного кода Malgorath"
+"DefaultExtension"=".mlg"
+"DefaultIcon"="$PackageFolder$\Resources\malgorath.ico"
+
+[$RootKey$\Languages\Language Services\Malgorath]
+@="{8f1c9a20-4b3e-4e89-9a01-7c6d4e5a1002}"
+"Package"="{8f1c9a20-4b3e-4e89-9a01-7c6d4e5a1003}"
+"LangResID"=dword:00000000
+"ShowCompletion"=dword:00000001
+"ShowSmartIndent"=dword:00000001
+"EnableFormatSelection"=dword:00000001
+
+[$RootKey$\TextMate\Repositories]
+"malgorath"="$PackageFolder$\Syntaxes"

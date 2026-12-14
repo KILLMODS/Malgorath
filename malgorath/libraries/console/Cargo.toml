@@ -1,0 +1,11 @@
+[package]
+name = "malgorath-console"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Интерактивный консольный ввод/вывод (crossterm), цвета, клавиши, прогресс-бары и меню для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+crossterm.workspace = true

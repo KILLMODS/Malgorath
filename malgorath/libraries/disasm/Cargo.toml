@@ -1,0 +1,13 @@
+[package]
+name = "malgorath-disasm"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Дизассемблер машинного кода x86 и x64 (iced-x86) и анализатор секций PE для Malgorath v3.3"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+malgorath-format = { path = "../format" }
+iced-x86.workspace = true
+memmap2.workspace = true
