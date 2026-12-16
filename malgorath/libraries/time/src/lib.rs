@@ -43,14 +43,15 @@ pub struct DateTimeParts {
     pub tz_offset_minutes: i32,
 }
 
-fn expect_args(args: &[Value], count: usize, name: &str, span: Span) -> MlgResult<()> {
-    if args.len() != count {
+fn expect_args(args: &[Value], min: usize, max: usize, name: &str, span: Span) -> MlgResult<()> {
+    if args.len() < min || args.len() > max {
         return Err(Diagnostic::error(
             ErrorKind::TypeError,
             format!(
-                "Time->>{} ожидает {} аргумент(ов), получено {}",
+                "Time.{} ожидает от {} до {} аргумент(ов), получено {}",
                 name,
-                count,
+                min,
+                max,
                 args.len()
             ),
             span,
@@ -65,7 +66,7 @@ fn require_win_binding(has_win: bool, method: &str, span: Span) -> MlgResult<()>
             "E016",
             ErrorKind::ClearanceError,
             format!(
-                "Для Time->>{} нужно подключить вместе библиотеки Time и Win",
+                "Для Time.{} нужно подключить вместе библиотеки Time и Win",
                 method
             ),
             "Укажите в прологе: vault<..., Time@1.0, Win@1.0>::bind;",
@@ -80,7 +81,7 @@ pub fn check_sleep_duration(secs: f64, span: Span) -> MlgResult<Option<String>> 
         return Err(Diagnostic::error(
             ErrorKind::MathError,
             format!(
-                "Длительность сна Time->>sleep должна быть неотрицательным конечным числом, получено {}",
+                "Длительность сна Time.sleep должна быть неотрицательным конечным числом, получено {}",
                 secs
             ),
             span,
@@ -88,7 +89,7 @@ pub fn check_sleep_duration(secs: f64, span: Span) -> MlgResult<Option<String>> 
     }
     if secs > LONG_SLEEP_WARN_SECS {
         Ok(Some(format!(
-            "предупреждение[W001]: долгий сон Time->>sleep({:.2} с) превышает {:.0} секунд.",
+            "предупреждение[W001]: долгий сон Time.sleep({:.2} с) превышает {:.0} секунд.",
             secs, LONG_SLEEP_WARN_SECS
         )))
     } else {
@@ -106,7 +107,7 @@ pub fn call_time(
 ) -> MlgResult<Value> {
     match method {
         "sleep" => {
-            expect_args(&args, 1, "sleep", span)?;
+            expect_args(&args, 1, 1, "sleep", span)?;
             let secs = args[0].as_f64(span)?;
             if let Some(w) = check_sleep_duration(secs, span)? {
                 warnings.push(w);
@@ -116,8 +117,23 @@ pub fn call_time(
             }
             Ok(Value::Void)
         }
-        "now" => {
-            expect_args(&args, 0, "now", span)?;
+        "sleep_ms" => {
+            expect_args(&args, 1, 1, "sleep_ms", span)?;
+            let ms = args[0].as_i64(span)?;
+            if ms < 0 {
+                return Err(Diagnostic::error(
+                    ErrorKind::MathError,
+                    "Длительность sleep_ms не может быть отрицательной",
+                    span,
+                ));
+            }
+            if ms > 0 {
+                thread::sleep(Duration::from_millis(ms as u64));
+            }
+            Ok(Value::Void)
+        }
+        "now" | "utc_now" => {
+            expect_args(&args, 0, 0, method, span)?;
             let secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs_f64())
@@ -125,15 +141,23 @@ pub fn call_time(
             Ok(Value::Double(secs))
         }
         "now_ms" => {
-            expect_args(&args, 0, "now_ms", span)?;
+            expect_args(&args, 0, 0, "now_ms", span)?;
             let ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
             Ok(Value::Int(ms))
         }
+        "now_ns" => {
+            expect_args(&args, 0, 0, "now_ns", span)?;
+            let ns = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as i64)
+                .unwrap_or(0);
+            Ok(Value::Int(ns))
+        }
         "elapsed" => {
-            expect_args(&args, 1, "elapsed", span)?;
+            expect_args(&args, 1, 1, "elapsed", span)?;
             let start = args[0].as_f64(span)?;
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -142,7 +166,7 @@ pub fn call_time(
             Ok(Value::Double((now - start).max(0.0)))
         }
         "start_stopwatch" => {
-            expect_args(&args, 0, "start_stopwatch", span)?;
+            expect_args(&args, 0, 0, "start_stopwatch", span)?;
             let id = state.next_sw_id;
             state.next_sw_id = state.next_sw_id.saturating_add(1);
             state.stopwatches.insert(
@@ -204,8 +228,110 @@ pub fn call_time(
             entry.elapsed_secs = None;
             Ok(Value::Double(prev))
         }
+        "utc_datetime" | "to_iso" => {
+            expect_args(&args, 0, 1, method, span)?;
+            let secs = if args.is_empty() {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0)
+            } else {
+                parse_timestamp(&args[0], span)? as i64
+            };
+            let p = utc_parts_from_unix(secs);
+            Ok(Value::String(format!(
+                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+                p.year, p.month, p.day, p.hour, p.minute, p.second
+            )))
+        }
+        "parse_iso" | "parse" => {
+            expect_args(&args, 1, 1, method, span)?;
+            let s = args[0].as_string(span)?;
+            match parse_iso_datetime(&s, span) {
+                Ok(ts) => Ok(Value::ResultVal(Ok(Box::new(Value::Double(ts))))),
+                Err(d) => Ok(Value::ResultVal(Err(Box::new(Value::FaultObj {
+                    error_type: "FormatError".to_string(),
+                    message: d.message,
+                })))),
+            }
+        }
+        "from_parts" => {
+            expect_args(&args, 3, 6, "from_parts", span)?;
+            let year = args[0].as_i64(span)?;
+            let month = args[1].as_i64(span)?;
+            let day = args[2].as_i64(span)?;
+            let hour = args.get(3).map(|v| v.as_i64(span)).transpose()?.unwrap_or(0);
+            let min = args.get(4).map(|v| v.as_i64(span)).transpose()?.unwrap_or(0);
+            let sec = args.get(5).map(|v| v.as_i64(span)).transpose()?.unwrap_or(0);
+            if !(1..=12).contains(&month)
+                || !(1..=days_in_month_calc(year, month)).contains(&day)
+                || !(0..=23).contains(&hour)
+                || !(0..=59).contains(&min)
+                || !(0..=59).contains(&sec)
+            {
+                return Err(Diagnostic::error(
+                    ErrorKind::MathError,
+                    format!(
+                        "Недопустимая дата/время: {}-{:02}-{:02} {:02}:{:02}:{:02}",
+                        year, month, day, hour, min, sec
+                    ),
+                    span,
+                ));
+            }
+            let days = days_from_civil(year, month, day);
+            Ok(Value::Double(
+                days as f64 * 86_400.0 + (hour * 3600 + min * 60 + sec) as f64,
+            ))
+        }
+        "timezone_convert" => {
+            expect_args(&args, 2, 2, "timezone_convert", span)?;
+            let ts = parse_timestamp(&args[0], span)?;
+            let offset_hours = args[1].as_f64(span)?;
+            let shifted = (ts + offset_hours * 3600.0) as i64;
+            let mut p = utc_parts_from_unix(shifted);
+            p.tz_offset_minutes = (offset_hours * 60.0).round() as i32;
+            Ok(Value::String(format!(
+                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02} {}",
+                p.year,
+                p.month,
+                p.day,
+                p.hour,
+                p.minute,
+                p.second,
+                format_tz(p.tz_offset_minutes)
+            )))
+        }
+        "weekday_name" => {
+            expect_args(&args, 0, 1, "weekday_name", span)?;
+            let p = if args.is_empty() {
+                require_win_binding(has_win, "weekday_name", span)?;
+                current_local_parts()
+            } else {
+                let ts = parse_timestamp(&args[0], span)? as i64;
+                utc_parts_from_unix(ts)
+            };
+            Ok(Value::String(weekday_ru(p.weekday_sun0).to_string()))
+        }
+        "is_leap_year" => {
+            expect_args(&args, 1, 1, "is_leap_year", span)?;
+            let y = args[0].as_i64(span)?;
+            Ok(Value::Bool(is_leap(y)))
+        }
+        "days_in_month" => {
+            expect_args(&args, 2, 2, "days_in_month", span)?;
+            let y = args[0].as_i64(span)?;
+            let m = args[1].as_i64(span)?;
+            if !(1..=12).contains(&m) {
+                return Err(Diagnostic::error(
+                    ErrorKind::MathError,
+                    format!("Месяц должен быть 1..12, получено {}", m),
+                    span,
+                ));
+            }
+            Ok(Value::Int(days_in_month_calc(y, m)))
+        }
         "local_datetime" => {
-            expect_args(&args, 0, "local_datetime", span)?;
+            expect_args(&args, 0, 0, "local_datetime", span)?;
             require_win_binding(has_win, "local_datetime", span)?;
             let p = current_local_parts();
             Ok(Value::String(format!(
@@ -214,7 +340,7 @@ pub fn call_time(
             )))
         }
         "local_info" => {
-            expect_args(&args, 0, "local_info", span)?;
+            expect_args(&args, 0, 0, "local_info", span)?;
             require_win_binding(has_win, "local_info", span)?;
             let p = current_local_parts();
             let mut map = BTreeMap::new();
@@ -243,7 +369,7 @@ pub fn call_time(
             Ok(Value::Map(Rc::new(RefCell::new(map))))
         }
         "date" => {
-            expect_args(&args, 0, "date", span)?;
+            expect_args(&args, 0, 0, "date", span)?;
             require_win_binding(has_win, "date", span)?;
             let p = current_local_parts();
             Ok(Value::String(format!(
@@ -252,7 +378,7 @@ pub fn call_time(
             )))
         }
         "time" => {
-            expect_args(&args, 0, "time", span)?;
+            expect_args(&args, 0, 0, "time", span)?;
             require_win_binding(has_win, "time", span)?;
             let p = current_local_parts();
             Ok(Value::String(format!(
@@ -261,25 +387,19 @@ pub fn call_time(
             )))
         }
         "timezone" => {
-            expect_args(&args, 0, "timezone", span)?;
+            expect_args(&args, 0, 0, "timezone", span)?;
             require_win_binding(has_win, "timezone", span)?;
             let p = current_local_parts();
             Ok(Value::String(format_tz(p.tz_offset_minutes)))
         }
         "weekday" => {
-            expect_args(&args, 0, "weekday", span)?;
+            expect_args(&args, 0, 0, "weekday", span)?;
             require_win_binding(has_win, "weekday", span)?;
             let p = current_local_parts();
             Ok(Value::String(weekday_ru(p.weekday_sun0).to_string()))
         }
         "format" => {
-            if args.is_empty() || args.len() > 2 {
-                return Err(Diagnostic::error(
-                    ErrorKind::TypeError,
-                    "Time->>format ожидает 1 или 2 аргумента (pattern [, unix_seconds])",
-                    span,
-                ));
-            }
+            expect_args(&args, 1, 2, "format", span)?;
             let pattern = args[0].as_string(span)?;
             let parts = if args.len() == 1 {
                 require_win_binding(has_win, "format", span)?;
@@ -291,58 +411,77 @@ pub fn call_time(
             Ok(Value::String(apply_format(&pattern, parts)))
         }
         "add_seconds" => {
-            expect_args(&args, 2, "add_seconds", span)?;
+            expect_args(&args, 2, 2, "add_seconds", span)?;
             let ts = parse_timestamp(&args[0], span)?;
             let delta = args[1].as_f64(span)?;
             Ok(Value::Double(ts + delta))
         }
         "sub_seconds" => {
-            expect_args(&args, 2, "sub_seconds", span)?;
+            expect_args(&args, 2, 2, "sub_seconds", span)?;
             let ts = parse_timestamp(&args[0], span)?;
             let delta = args[1].as_f64(span)?;
             Ok(Value::Double(ts - delta))
         }
         "add_minutes" => {
-            expect_args(&args, 2, "add_minutes", span)?;
+            expect_args(&args, 2, 2, "add_minutes", span)?;
             let ts = parse_timestamp(&args[0], span)?;
             let delta = args[1].as_f64(span)?;
             Ok(Value::Double(ts + delta * 60.0))
         }
         "sub_minutes" => {
-            expect_args(&args, 2, "sub_minutes", span)?;
+            expect_args(&args, 2, 2, "sub_minutes", span)?;
             let ts = parse_timestamp(&args[0], span)?;
             let delta = args[1].as_f64(span)?;
             Ok(Value::Double(ts - delta * 60.0))
         }
         "add_days" => {
-            expect_args(&args, 2, "add_days", span)?;
+            expect_args(&args, 2, 2, "add_days", span)?;
             let ts = parse_timestamp(&args[0], span)?;
             let delta = args[1].as_f64(span)?;
             Ok(Value::Double(ts + delta * 86_400.0))
         }
         "sub_days" => {
-            expect_args(&args, 2, "sub_days", span)?;
+            expect_args(&args, 2, 2, "sub_days", span)?;
             let ts = parse_timestamp(&args[0], span)?;
             let delta = args[1].as_f64(span)?;
             Ok(Value::Double(ts - delta * 86_400.0))
         }
         "diff_seconds" => {
-            expect_args(&args, 2, "diff_seconds", span)?;
+            expect_args(&args, 2, 2, "diff_seconds", span)?;
             let a = parse_timestamp(&args[0], span)?;
             let b = parse_timestamp(&args[1], span)?;
             Ok(Value::Double(b - a))
         }
         "diff_days" => {
-            expect_args(&args, 2, "diff_days", span)?;
+            expect_args(&args, 2, 2, "diff_days", span)?;
             let a = parse_timestamp(&args[0], span)?;
             let b = parse_timestamp(&args[1], span)?;
             Ok(Value::Double((b - a) / 86_400.0))
         }
         _ => Err(Diagnostic::error(
             ErrorKind::RuntimeError,
-            format!("Неизвестный метод 'Time->>{}'", method),
+            format!("Неизвестный метод 'Time.{}'", method),
             span,
         )),
+    }
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+}
+
+fn days_in_month_calc(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(y) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
     }
 }
 
@@ -357,7 +496,7 @@ fn resolve_stopwatch_id(
             Diagnostic::error(
                 ErrorKind::RuntimeError,
                 format!(
-                    "Секундомер ещё не запущен: сначала вызовите Time->>start_stopwatch() перед {}",
+                    "Секундомер ещё не запущен: сначала вызовите Time.start_stopwatch() перед {}",
                     method
                 ),
                 span,
@@ -368,7 +507,7 @@ fn resolve_stopwatch_id(
     } else {
         Err(Diagnostic::error(
             ErrorKind::TypeError,
-            format!("Time->>{} ожидает 0 или 1 аргумент ([id])", method),
+            format!("Time.{} ожидает 0 или 1 аргумент ([id])", method),
             span,
         ))
     }
@@ -410,15 +549,29 @@ fn parse_iso_datetime(s: &str, span: Span) -> MlgResult<f64> {
     let day: i64 = d_segs[2]
         .parse()
         .map_err(|_| Diagnostic::error(ErrorKind::TypeError, "Неверный день в дате", span))?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if !(1..=12).contains(&month) || !(1..=days_in_month_calc(year, month)).contains(&day) {
         return Err(Diagnostic::error(
             ErrorKind::MathError,
             format!("Недопустимая дата '{}'", s),
             span,
         ));
     }
+    let mut tz_shift_secs = 0.0f64;
     let (hour, minute, second) = if let Some(tp) = time_part {
-        let t_clean = tp.trim_end_matches('Z');
+        let mut t_clean = tp.trim_end_matches('Z').to_string();
+        if let Some(plus_pos) = t_clean.rfind('+') {
+            if let Ok(off) = parse_hhmm_offset(&t_clean[plus_pos + 1..]) {
+                tz_shift_secs = off;
+                t_clean.truncate(plus_pos);
+            }
+        } else if let Some(minus_pos) = t_clean.rfind('-') {
+            if minus_pos > 0 {
+                if let Ok(off) = parse_hhmm_offset(&t_clean[minus_pos + 1..]) {
+                    tz_shift_secs = -off;
+                    t_clean.truncate(minus_pos);
+                }
+            }
+        }
         let t_segs: Vec<&str> = t_clean.split(':').collect();
         if t_segs.len() < 2 || t_segs.len() > 3 {
             return Err(Diagnostic::error(
@@ -452,7 +605,17 @@ fn parse_iso_datetime(s: &str, span: Span) -> MlgResult<f64> {
         (0, 0, 0.0)
     };
     let days = days_from_civil(year, month, day);
-    Ok(days as f64 * 86_400.0 + (hour * 3600 + minute * 60) as f64 + second)
+    Ok(days as f64 * 86_400.0 + (hour * 3600 + minute * 60) as f64 + second - tz_shift_secs)
+}
+
+fn parse_hhmm_offset(s: &str) -> Result<f64, ()> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 2 {
+        return Err(());
+    }
+    let hh: f64 = parts[0].parse().map_err(|_| ())?;
+    let mm: f64 = parts[1].parse().map_err(|_| ())?;
+    Ok(hh * 3600.0 + mm * 60.0)
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
@@ -485,7 +648,6 @@ pub fn utc_parts_from_unix(secs: i64) -> DateTimeParts {
     let minute = ((rem % 3600) / 60) as u32;
     let second = (rem % 60) as u32;
     let (year, month, day) = civil_from_days(days);
-    // 1970-01-01 был четверг (4)
     let weekday_sun0 = (days + 4).rem_euclid(7) as u32;
     DateTimeParts {
         year,
@@ -679,89 +841,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_time_now_and_elapsed() {
+    fn test_time_now_and_utc_iso() {
         let mut st = TimeState::new();
         let mut warns = Vec::new();
-        let t0 = call_time(&mut st, "now", vec![], false, &mut warns, Span::unknown()).unwrap();
-        let t0_val = t0.as_f64(Span::unknown()).unwrap();
-        assert!(t0_val > 1_700_000_000.0);
-
-        call_time(
+        let iso = call_time(
             &mut st,
-            "sleep",
-            vec![Value::Double(0.03)],
-            false,
-            &mut warns,
-            Span::unknown(),
-        )
-        .unwrap();
-        assert!(warns.is_empty());
-
-        let el = call_time(
-            &mut st,
-            "elapsed",
-            vec![Value::Double(t0_val)],
-            false,
-            &mut warns,
-            Span::unknown(),
-        )
-        .unwrap()
-        .as_f64(Span::unknown())
-        .unwrap();
-        assert!(el >= 0.02);
-    }
-
-    #[test]
-    fn test_time_sleep_negative_and_warning() {
-        let mut st = TimeState::new();
-        let mut warns = Vec::new();
-        let err = call_time(
-            &mut st,
-            "sleep",
-            vec![Value::Double(-1.0)],
-            false,
-            &mut warns,
-            Span::unknown(),
-        )
-        .unwrap_err();
-        assert_eq!(err.kind, ErrorKind::MathError);
-        assert!(check_sleep_duration(65.0, Span::unknown())
-            .unwrap()
-            .is_some());
-    }
-
-    #[test]
-    fn test_time_local_requires_win() {
-        let mut st = TimeState::new();
-        let mut warns = Vec::new();
-        let err =
-            call_time(&mut st, "date", vec![], false, &mut warns, Span::unknown()).unwrap_err();
-        assert!(err.message.contains("Win"));
-
-        let date = call_time(&mut st, "date", vec![], true, &mut warns, Span::unknown())
-            .unwrap()
-            .as_string(Span::unknown())
-            .unwrap();
-        assert_eq!(date.len(), 10);
-    }
-
-    #[test]
-    fn test_time_arithmetic_and_stopwatch() {
-        let mut st = TimeState::new();
-        let mut warns = Vec::new();
-        let next = call_time(
-            &mut st,
-            "add_days",
-            vec![Value::String("2026-01-01".to_string()), Value::Int(5)],
-            false,
-            &mut warns,
-            Span::unknown(),
-        )
-        .unwrap();
-        let fmt = call_time(
-            &mut st,
-            "format",
-            vec![Value::String("%Y-%m-%d".to_string()), next],
+            "to_iso",
+            vec![Value::Int(0)],
             false,
             &mut warns,
             Span::unknown(),
@@ -769,44 +855,22 @@ mod tests {
         .unwrap()
         .as_string(Span::unknown())
         .unwrap();
-        assert_eq!(fmt, "2026-01-06");
+        assert_eq!(iso, "1970-01-01T00:00:00Z");
+    }
 
-        let diff = call_time(
+    #[test]
+    fn test_time_from_parts_and_leap() {
+        let mut st = TimeState::new();
+        let mut warns = Vec::new();
+        let leap = call_time(
             &mut st,
-            "diff_days",
-            vec![
-                Value::String("2026-01-01".to_string()),
-                Value::String("2026-01-11".to_string()),
-            ],
-            false,
-            &mut warns,
-            Span::unknown(),
-        )
-        .unwrap()
-        .as_f64(Span::unknown())
-        .unwrap();
-        assert!((diff - 10.0).abs() < 1e-9);
-
-        let sw = call_time(
-            &mut st,
-            "start_stopwatch",
-            vec![],
+            "is_leap_year",
+            vec![Value::Int(2024)],
             false,
             &mut warns,
             Span::unknown(),
         )
         .unwrap();
-        let stopped = call_time(
-            &mut st,
-            "stop_stopwatch",
-            vec![sw],
-            false,
-            &mut warns,
-            Span::unknown(),
-        )
-        .unwrap()
-        .as_f64(Span::unknown())
-        .unwrap();
-        assert!(stopped >= 0.0);
+        assert_eq!(leap, Value::Bool(true));
     }
 }

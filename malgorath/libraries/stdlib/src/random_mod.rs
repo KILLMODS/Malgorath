@@ -30,7 +30,11 @@ impl RandomRegistry {
     }
 }
 
-fn select_rng<'a>(reg: &'a mut RandomRegistry, arg: Option<&Value>, span: Span) -> MlgResult<&'a mut ChaCha8Rng> {
+fn select_rng<'a>(
+    reg: &'a mut RandomRegistry,
+    arg: Option<&Value>,
+    span: Span,
+) -> MlgResult<&'a mut ChaCha8Rng> {
     if let Some(Value::RngHandle(id)) = arg {
         reg.generators.get_mut(id).ok_or_else(|| {
             Diagnostic::error(
@@ -44,7 +48,7 @@ fn select_rng<'a>(reg: &'a mut RandomRegistry, arg: Option<&Value>, span: Span) 
     }
 }
 
-/// Диспетчер вызовов модуля `Random->>...`.
+/// Диспетчер вызовов модуля `Random. ...` (`Random->>...`).
 pub fn call_random(
     reg: &mut RandomRegistry,
     method: &str,
@@ -56,7 +60,7 @@ pub fn call_random(
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>seed ожидает 1 аргумент (seed: int)",
+                    "Random.seed ожидает 1 аргумент (seed: int)",
                     span,
                 ));
             }
@@ -68,7 +72,7 @@ pub fn call_random(
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>new_seeded ожидает 1 аргумент (seed: int)",
+                    "Random.new_seeded ожидает 1 аргумент (seed: int)",
                     span,
                 ));
             }
@@ -86,7 +90,7 @@ pub fn call_random(
             } else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>int ожидает (min, max) или (rng, min, max)",
+                    "Random.int ожидает (min, max) или (rng, min, max)",
                     span,
                 ));
             };
@@ -95,7 +99,10 @@ pub fn call_random(
             if min > max {
                 return Err(Diagnostic::error(
                     ErrorKind::MathError,
-                    format!("Random->>int: min ({}) не может быть больше max ({})", min, max),
+                    format!(
+                        "Random.int: min ({}) не может быть больше max ({})",
+                        min, max
+                    ),
                     span,
                 ));
             }
@@ -110,12 +117,41 @@ pub fn call_random(
             } else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>double ожидает 0 аргументов или (rng)",
+                    "Random.double ожидает 0 аргументов или (rng)",
                     span,
                 ));
             };
             let rng = select_rng(reg, rng_arg, span)?;
             Ok(Value::Double(rng.gen::<f64>()))
+        }
+        "range" => {
+            let (rng_arg, min_idx) = if args.len() == 3 {
+                (Some(&args[0]), 1usize)
+            } else if args.len() == 2 {
+                (None, 0usize)
+            } else {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Random.range ожидает (min: double, max: double) или (rng, min, max)",
+                    span,
+                ));
+            };
+            let min = args[min_idx].as_f64(span)?;
+            let max = args[min_idx + 1].as_f64(span)?;
+            if !min.is_finite() || !max.is_finite() || min > max {
+                return Err(Diagnostic::error(
+                    ErrorKind::MathError,
+                    format!("Random.range: некорректные границы [{}, {}]", min, max),
+                    span,
+                ));
+            }
+            let rng = select_rng(reg, rng_arg, span)?;
+            let val = if (max - min).abs() < f64::EPSILON {
+                min
+            } else {
+                rng.gen_range(min..max)
+            };
+            Ok(Value::Double(val))
         }
         "bool" => {
             let (rng_arg, prob) = if args.len() == 2 {
@@ -131,7 +167,7 @@ pub fn call_random(
             } else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>bool ожидает 0..2 аргумента",
+                    "Random.bool ожидает 0..2 аргумента",
                     span,
                 ));
             };
@@ -147,11 +183,11 @@ pub fn call_random(
             } else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>bytes ожидает (len) или (rng, len)",
+                    "Random.bytes ожидает (len) или (rng, len)",
                     span,
                 ));
             };
-            if len < 0 || len > 16 * 1024 * 1024 {
+            if !(0..=16 * 1024 * 1024).contains(&len) {
                 return Err(Diagnostic::error(
                     ErrorKind::MathError,
                     format!("Недопустимая длина случайного буфера: {}", len),
@@ -163,6 +199,70 @@ pub fn call_random(
             rng.fill(&mut out[..]);
             Ok(Value::Bytes(Rc::new(RefCell::new(out))))
         }
+        "uuid" => {
+            let rng_arg = if args.len() == 1 {
+                Some(&args[0])
+            } else if args.is_empty() {
+                None
+            } else {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Random.uuid ожидает 0 аргументов или (rng)",
+                    span,
+                ));
+            };
+            let rng = select_rng(reg, rng_arg, span)?;
+            let mut b = [0u8; 16];
+            rng.fill(&mut b);
+            b[6] = (b[6] & 0x0F) | 0x40;
+            b[8] = (b[8] & 0x3F) | 0x80;
+            Ok(Value::String(format!(
+                "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                b[0], b[1], b[2], b[3],
+                b[4], b[5], b[6], b[7],
+                b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+            )))
+        }
+        "string" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Random.string ожидает (len [, alphabet])",
+                    span,
+                ));
+            }
+            let len = args[0].as_i64(span)?;
+            if !(0..=1_000_000).contains(&len) {
+                return Err(Diagnostic::error(
+                    ErrorKind::MathError,
+                    format!("Недопустимая длина случайной строки: {}", len),
+                    span,
+                ));
+            }
+            let alphabet: Vec<char> = if args.len() == 2 {
+                let s = args[1].as_string(span)?;
+                let chars: Vec<char> = s.chars().collect();
+                if chars.is_empty() {
+                    return Err(Diagnostic::error(
+                        ErrorKind::TypeError,
+                        "Алфавит для Random.string не может быть пустым",
+                        span,
+                    ));
+                }
+                chars
+            } else {
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+                    .chars()
+                    .collect()
+            };
+            let rng = &mut reg.default_rng;
+            let mut out = String::with_capacity(len as usize);
+            for _ in 0..len {
+                let idx = rng.gen_range(0..alphabet.len());
+                out.push(alphabet[idx]);
+            }
+            Ok(Value::String(out))
+        }
         "choice" => {
             let (rng_arg, arr_val) = if args.len() == 2 {
                 (Some(&args[0]), &args[1])
@@ -171,14 +271,14 @@ pub fn call_random(
             } else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>choice ожидает (array) или (rng, array)",
+                    "Random.choice ожидает (array) или (rng, array)",
                     span,
                 ));
             };
             let Value::Array(arr) = arr_val else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>choice ожидает array<T>",
+                    "Random.choice ожидает array<T>",
                     span,
                 ));
             };
@@ -190,6 +290,29 @@ pub fn call_random(
             let idx = rng.gen_range(0..borrowed.len());
             Ok(Value::OptionVal(Some(Box::new(borrowed[idx].clone()))))
         }
+        "sample" => {
+            if args.len() != 2 {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Random.sample ожидает 2 аргумента (array, count)",
+                    span,
+                ));
+            }
+            let Value::Array(arr) = &args[0] else {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Первый аргумент Random.sample должен быть array<T>",
+                    span,
+                ));
+            };
+            let count = args[1].as_i64(span)?.max(0) as usize;
+            let items = arr.borrow();
+            let chosen: Vec<Value> = items
+                .choose_multiple(&mut reg.default_rng, count.min(items.len()))
+                .cloned()
+                .collect();
+            Ok(Value::Array(Rc::new(RefCell::new(chosen))))
+        }
         "shuffle" => {
             let (rng_arg, arr_val) = if args.len() == 2 {
                 (Some(&args[0]), &args[1])
@@ -198,14 +321,14 @@ pub fn call_random(
             } else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>shuffle ожидает (array) или (rng, array)",
+                    "Random.shuffle ожидает (array) или (rng, array)",
                     span,
                 ));
             };
             let Value::Array(arr) = arr_val else {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Random->>shuffle ожидает array<T>",
+                    "Random.shuffle ожидает array<T>",
                     span,
                 ));
             };
@@ -217,7 +340,7 @@ pub fn call_random(
         }
         _ => Err(Diagnostic::error(
             ErrorKind::RuntimeError,
-            format!("Неизвестный метод 'Random->>{}'", method),
+            format!("Неизвестный метод 'Random.{}'", method),
             span,
         )),
     }

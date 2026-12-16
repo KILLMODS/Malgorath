@@ -11,6 +11,8 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use sysinfo::System;
 
+pub mod control;
+
 pub const ROOT_ACCESS_DENIED_MSG: &str = "Отказано в доступе. Для библиотеки OS нужен уровень root: запустите программу от имени администратора и укажите clearance(root)";
 
 #[derive(Default)]

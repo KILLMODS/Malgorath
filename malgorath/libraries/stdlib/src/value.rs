@@ -21,7 +21,7 @@ pub struct StructObject {
     pub c_layout: bool,
 }
 
-/// Универсальное представление значения во время выполнения Malgorath v3.3.
+/// Универсальное представление значения во время выполнения Malgorath v3.4.
 #[derive(Debug, Clone)]
 pub enum Value {
     Int(i64),
@@ -50,6 +50,7 @@ pub enum Value {
     Byte(u8),
     Void,
     Array(Rc<RefCell<Vec<Value>>>),
+    Tuple(Vec<Value>),
     Bytes(Rc<RefCell<Vec<u8>>>),
     Map(Rc<RefCell<BTreeMap<String, Value>>>),
     OptionVal(Option<Box<Value>>),
@@ -62,6 +63,10 @@ pub enum Value {
         variant: String,
         discriminant: Option<i64>,
         fields: Vec<Value>,
+    },
+    TraitObj {
+        trait_name: String,
+        inner: Box<Value>,
     },
     Closure {
         id: u64,
@@ -77,7 +82,9 @@ pub enum Value {
         kind: String,
         id: u64,
     },
+    IterHandle(u64),
     ThreadHandle(u64),
+    TaskHandle(u64),
     ChannelHandle(u64),
     MutexHandle(u64),
     MmapHandle(u64),
@@ -86,6 +93,8 @@ pub enum Value {
     RngHandle(u64),
     ImageHandle(u64),
     GuiHandle(u64),
+    AudioHandle(u64),
+    ArrowHandle(u64),
     BigNum {
         kind: String,
         raw: String,
@@ -136,6 +145,7 @@ pub enum SendValue {
     Byte(u8),
     Void,
     Array(Vec<SendValue>),
+    Tuple(Vec<SendValue>),
     Bytes(Vec<u8>),
     Map(BTreeMap<String, SendValue>),
     OptionVal(Option<Box<SendValue>>),
@@ -201,6 +211,13 @@ impl Value {
                 }
                 Ok(SendValue::Array(out))
             }
+            Value::Tuple(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(item.to_send_value(span)?);
+                }
+                Ok(SendValue::Tuple(out))
+            }
             Value::Bytes(b) => Ok(SendValue::Bytes(b.borrow().clone())),
             Value::Map(m) => {
                 let mut out = BTreeMap::new();
@@ -210,9 +227,15 @@ impl Value {
                 Ok(SendValue::Map(out))
             }
             Value::OptionVal(None) => Ok(SendValue::OptionVal(None)),
-            Value::OptionVal(Some(v)) => Ok(SendValue::OptionVal(Some(Box::new(v.to_send_value(span)?)))),
-            Value::ResultVal(Ok(v)) => Ok(SendValue::ResultVal(Ok(Box::new(v.to_send_value(span)?)))),
-            Value::ResultVal(Err(e)) => Ok(SendValue::ResultVal(Err(Box::new(e.to_send_value(span)?)))),
+            Value::OptionVal(Some(v)) => {
+                Ok(SendValue::OptionVal(Some(Box::new(v.to_send_value(span)?))))
+            }
+            Value::ResultVal(Ok(v)) => {
+                Ok(SendValue::ResultVal(Ok(Box::new(v.to_send_value(span)?))))
+            }
+            Value::ResultVal(Err(e)) => {
+                Ok(SendValue::ResultVal(Err(Box::new(e.to_send_value(span)?))))
+            }
             Value::FileHandle(id) => Ok(SendValue::FileHandle(*id)),
             Value::EnumVariant {
                 enum_name,
@@ -292,6 +315,9 @@ impl Value {
             SendValue::Array(arr) => {
                 let items = arr.into_iter().map(Value::from_send_value).collect();
                 Value::Array(Rc::new(RefCell::new(items)))
+            }
+            SendValue::Tuple(items) => {
+                Value::Tuple(items.into_iter().map(Value::from_send_value).collect())
             }
             SendValue::Bytes(b) => Value::Bytes(Rc::new(RefCell::new(b))),
             SendValue::Map(m) => {
@@ -439,6 +465,20 @@ impl Value {
                 )
             }),
             Value::Ptr(v) => Ok(*v as u64),
+            Value::AudioHandle(id)
+            | Value::ArrowHandle(id)
+            | Value::GuiHandle(id)
+            | Value::ImageHandle(id)
+            | Value::DbHandle(id)
+            | Value::RegexHandle(id)
+            | Value::FileHandle(id)
+            | Value::ThreadHandle(id)
+            | Value::TaskHandle(id)
+            | Value::ChannelHandle(id)
+            | Value::MutexHandle(id)
+            | Value::MmapHandle(id)
+            | Value::RngHandle(id)
+            | Value::IterHandle(id) => Ok(*id),
             other => Err(Diagnostic::error(
                 ErrorKind::TypeError,
                 format!("Ожидалось беззнаковое целое значение, получено '{}'", other),
@@ -472,6 +512,7 @@ impl Value {
     pub fn as_vec2(&self, span: Span) -> MlgResult<(f64, f64)> {
         match self {
             Value::Vector2(x, y) => Ok((*x, *y)),
+            Value::Tuple(t) if t.len() == 2 => Ok((t[0].as_f64(span)?, t[1].as_f64(span)?)),
             Value::Array(arr) => {
                 let b = arr.borrow();
                 if b.len() == 2 {
@@ -494,6 +535,9 @@ impl Value {
     pub fn as_vec3(&self, span: Span) -> MlgResult<(f64, f64, f64)> {
         match self {
             Value::Vector3(x, y, z) => Ok((*x, *y, *z)),
+            Value::Tuple(t) if t.len() == 3 => {
+                Ok((t[0].as_f64(span)?, t[1].as_f64(span)?, t[2].as_f64(span)?))
+            }
             Value::Array(arr) => {
                 let b = arr.borrow();
                 if b.len() == 3 {
@@ -572,6 +616,13 @@ impl Value {
                 }
                 Ok(out)
             }
+            Value::Tuple(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(item.as_f64(span)?);
+                }
+                Ok(out)
+            }
             Value::Vector2(x, y) => Ok(vec![*x, *y]),
             Value::Vector3(x, y, z) => Ok(vec![*x, *y, *z]),
             other => Err(Diagnostic::error(
@@ -640,12 +691,22 @@ impl Value {
             (Value::String(a), Value::String(b)) => a.cmp(b),
             (Value::Char(a), Value::Char(b)) => a.cmp(b),
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
+            (Value::Tuple(a), Value::Tuple(b)) => {
+                for (x, y) in a.iter().zip(b.iter()) {
+                    let ord = x.cmp_order(y);
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+                a.len().cmp(&b.len())
+            }
             _ => self.to_string().cmp(&other.to_string()),
         }
     }
 
     pub fn value_eq(&self, other: &Value) -> bool {
         match (self, other) {
+            (Value::Void, Value::Void) => true,
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::I8(a), Value::I8(b)) => a == b,
             (Value::I16(a), Value::I16(b)) => a == b,
@@ -661,9 +722,44 @@ impl Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Char(a), Value::Char(b)) => a == b,
             (Value::String(a), Value::String(b)) => a == b,
+            (Value::Array(a), Value::Array(b)) => {
+                let ab = a.borrow();
+                let bb = b.borrow();
+                ab.len() == bb.len() && ab.iter().zip(bb.iter()).all(|(x, y)| x.value_eq(y))
+            }
+            (Value::Tuple(a), Value::Tuple(b)) => {
+                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.value_eq(y))
+            }
+            (Value::Bytes(a), Value::Bytes(b)) => *a.borrow() == *b.borrow(),
+            (Value::Map(a), Value::Map(b)) => {
+                let ab = a.borrow();
+                let bb = b.borrow();
+                ab.len() == bb.len()
+                    && ab
+                        .iter()
+                        .all(|(k, v)| bb.get(k).map(|bv| v.value_eq(bv)).unwrap_or(false))
+            }
             (Value::FileHandle(a), Value::FileHandle(b)) => a == b,
-            (Value::MemPtr { alloc_id: a1, offset: o1, .. }, Value::MemPtr { alloc_id: a2, offset: o2, .. }) => a1 == a2 && o1 == o2,
-            (Value::BigNum { kind: k1, raw: r1 }, Value::BigNum { kind: k2, raw: r2 }) => k1 == k2 && r1 == r2,
+            (Value::AudioHandle(a), Value::AudioHandle(b)) => a == b,
+            (Value::ArrowHandle(a), Value::ArrowHandle(b)) => a == b,
+            (Value::GuiHandle(a), Value::GuiHandle(b)) => a == b,
+            (Value::ImageHandle(a), Value::ImageHandle(b)) => a == b,
+            (Value::DbHandle(a), Value::DbHandle(b)) => a == b,
+            (
+                Value::MemPtr {
+                    alloc_id: a1,
+                    offset: o1,
+                    ..
+                },
+                Value::MemPtr {
+                    alloc_id: a2,
+                    offset: o2,
+                    ..
+                },
+            ) => a1 == a2 && o1 == o2,
+            (Value::BigNum { kind: k1, raw: r1 }, Value::BigNum { kind: k2, raw: r2 }) => {
+                k1 == k2 && r1 == r2
+            }
             (
                 Value::EnumVariant {
                     enum_name: e1,
@@ -677,7 +773,12 @@ impl Value {
                     fields: f2,
                     ..
                 },
-            ) => e1 == e2 && v1 == v2 && f1.len() == f2.len() && f1.iter().zip(f2.iter()).all(|(a, b)| a.value_eq(b)),
+            ) => {
+                e1 == e2
+                    && v1 == v2
+                    && f1.len() == f2.len()
+                    && f1.iter().zip(f2.iter()).all(|(a, b)| a.value_eq(b))
+            }
             (Value::OptionVal(None), Value::OptionVal(None)) => true,
             (Value::OptionVal(Some(a)), Value::OptionVal(Some(b))) => a.value_eq(b),
             (Value::ResultVal(Ok(a)), Value::ResultVal(Ok(b))) => a.value_eq(b),
@@ -746,6 +847,19 @@ impl fmt::Display for Value {
                     write!(f, "{}", item)?;
                 }
                 write!(f, "]")
+            }
+            Value::Tuple(items) => {
+                write!(f, "(")?;
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", item)?;
+                }
+                if items.len() == 1 {
+                    write!(f, ",")?;
+                }
+                write!(f, ")")
             }
             Value::Bytes(bytes) => {
                 let b = bytes.borrow();
@@ -816,6 +930,9 @@ impl fmt::Display for Value {
                 }
                 Ok(())
             }
+            Value::TraitObj { trait_name, inner } => {
+                write!(f, "<dyn {} ({})>", trait_name, inner)
+            }
             Value::Closure { fn_name, .. } => write!(f, "<замыкание {}>", fn_name),
             Value::MemPtr {
                 alloc_id,
@@ -823,7 +940,9 @@ impl fmt::Display for Value {
                 size,
             } => write!(f, "<mem#{}+{} ({} байт)>", alloc_id, offset, size),
             Value::CollectionHandle { kind, id } => write!(f, "<{} #{}>", kind, id),
+            Value::IterHandle(id) => write!(f, "<итератор #{}>", id),
             Value::ThreadHandle(id) => write!(f, "<поток #{}>", id),
+            Value::TaskHandle(id) => write!(f, "<задача #{}>", id),
             Value::ChannelHandle(id) => write!(f, "<канал #{}>", id),
             Value::MutexHandle(id) => write!(f, "<мьютекс #{}>", id),
             Value::MmapHandle(id) => write!(f, "<mmap #{}>", id),
@@ -832,6 +951,8 @@ impl fmt::Display for Value {
             Value::RngHandle(id) => write!(f, "<генератор #{}>", id),
             Value::ImageHandle(id) => write!(f, "<изображение #{}>", id),
             Value::GuiHandle(id) => write!(f, "<окно #{}>", id),
+            Value::AudioHandle(id) => write!(f, "<аудио #{}>", id),
+            Value::ArrowHandle(id) => write!(f, "<arrow #{}>", id),
             Value::BigNum { raw, .. } => write!(f, "{}", raw),
             Value::GeoResult {
                 status,

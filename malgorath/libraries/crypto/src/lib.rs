@@ -8,12 +8,21 @@ use malgorath_stdlib::value::Value;
 use pbkdf2::pbkdf2_hmac;
 use rand::rngs::OsRng;
 use rand::RngCore;
-use sha2::Sha256;
+use sha2::{Digest, Sha256, Sha512};
 use std::cell::RefCell;
 use std::fs;
 use std::rc::Rc;
+use std::sync::atomic::{compiler_fence, Ordering};
 
 type HmacSha256 = Hmac<Sha256>;
+type HmacSha512 = Hmac<Sha512>;
+
+fn wipe_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    compiler_fence(Ordering::SeqCst);
+}
 
 fn ok_val(v: Value) -> Value {
     Value::ResultVal(Ok(Box::new(v)))
@@ -71,7 +80,9 @@ fn aes_decrypt_raw(data: &[u8], key: &[u8]) -> Result<Vec<u8>, Value> {
         )));
     }
     if data.len() < 12 {
-        return Err(crypto_err("Зашифрованные данные обрезаны (отсутствует 12-байтный nonce)"));
+        return Err(crypto_err(
+            "Зашифрованные данные обрезаны (отсутствует 12-байтный nonce)",
+        ));
     }
     let cipher = Aes256Gcm::new_from_slice(key)
         .map_err(|_| crypto_err("Некорректный ключ дешифрования AES-256"))?;
@@ -93,55 +104,95 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Диспетчер вызовов модуля `Crypto->>...`.
+/// Диспетчер вызовов модуля `Crypto. ...`.
 pub fn call_crypto(method: &str, args: Vec<Value>, span: Span) -> MlgResult<Value> {
     match method {
         "random_bytes" => {
             if args.len() != 1 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>random_bytes ожидает 1 аргумент (count)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.random_bytes ожидает 1 аргумент (count)",
+                    span,
+                ));
             }
             let count = args[0].as_i64(span)?;
             if !(1..=16 * 1024 * 1024).contains(&count) {
-                return Ok(crypto_err("Длина случайного ключа должна быть от 1 до 16 МБ"));
+                return Ok(crypto_err(
+                    "Длина случайного ключа должна быть от 1 до 16 МБ",
+                ));
             }
             let mut buf = vec![0u8; count as usize];
             OsRng.fill_bytes(&mut buf);
             Ok(ok_val(Value::Bytes(Rc::new(RefCell::new(buf)))))
         }
+        "derive_key_sha256" => {
+            if args.len() != 1 {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.derive_key_sha256 ожидает 1 аргумент (secret)",
+                    span,
+                ));
+            }
+            let mut secret = extract_bytes(&args[0], span)?;
+            let digest = Sha256::digest(&secret).to_vec();
+            wipe_bytes(&mut secret);
+            Ok(ok_val(Value::Bytes(Rc::new(RefCell::new(digest)))))
+        }
         "aes256_encrypt" => {
             if args.len() != 2 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>aes256_encrypt ожидает (data, key_32_bytes)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.aes256_encrypt ожидает (data, key_32_bytes)",
+                    span,
+                ));
             }
             let plain = extract_bytes(&args[0], span)?;
-            let key = extract_bytes(&args[1], span)?;
-            match aes_encrypt_raw(&plain, &key) {
+            let mut key = extract_bytes(&args[1], span)?;
+            let res = aes_encrypt_raw(&plain, &key);
+            wipe_bytes(&mut key);
+            match res {
                 Ok(out) => Ok(ok_val(Value::Bytes(Rc::new(RefCell::new(out))))),
                 Err(e) => Ok(e),
             }
         }
         "aes256_decrypt" => {
             if args.len() != 2 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>aes256_decrypt ожидает (ciphertext, key_32_bytes)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.aes256_decrypt ожидает (ciphertext, key_32_bytes)",
+                    span,
+                ));
             }
             let cipher_bytes = args[0].as_bytes_vec(span)?;
-            let key = extract_bytes(&args[1], span)?;
-            match aes_decrypt_raw(&cipher_bytes, &key) {
+            let mut key = extract_bytes(&args[1], span)?;
+            let res = aes_decrypt_raw(&cipher_bytes, &key);
+            wipe_bytes(&mut key);
+            match res {
                 Ok(out) => Ok(ok_val(Value::Bytes(Rc::new(RefCell::new(out))))),
                 Err(e) => Ok(e),
             }
         }
         "encrypt_file" => {
             if args.len() != 3 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>encrypt_file ожидает (src_path, dst_path, key_32_bytes)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.encrypt_file ожидает (src_path, dst_path, key_32_bytes)",
+                    span,
+                ));
             }
             let src = args[0].as_string(span)?;
             let dst = args[1].as_string(span)?;
-            let key = extract_bytes(&args[2], span)?;
+            let mut key = extract_bytes(&args[2], span)?;
             let plain = match fs::read(&src) {
                 Ok(b) => b,
-                Err(e) => return Ok(crypto_err(format!("Не удалось прочитать '{}': {}", src, e))),
+                Err(e) => {
+                    wipe_bytes(&mut key);
+                    return Ok(crypto_err(format!("Не удалось прочитать '{}': {}", src, e)));
+                }
             };
-            let enc = match aes_encrypt_raw(&plain, &key) {
+            let enc = aes_encrypt_raw(&plain, &key);
+            wipe_bytes(&mut key);
+            let enc = match enc {
                 Ok(b) => b,
                 Err(e) => return Ok(e),
             };
@@ -152,16 +203,25 @@ pub fn call_crypto(method: &str, args: Vec<Value>, span: Span) -> MlgResult<Valu
         }
         "decrypt_file" => {
             if args.len() != 3 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>decrypt_file ожидает (src_path, dst_path, key_32_bytes)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.decrypt_file ожидает (src_path, dst_path, key_32_bytes)",
+                    span,
+                ));
             }
             let src = args[0].as_string(span)?;
             let dst = args[1].as_string(span)?;
-            let key = extract_bytes(&args[2], span)?;
+            let mut key = extract_bytes(&args[2], span)?;
             let enc = match fs::read(&src) {
                 Ok(b) => b,
-                Err(e) => return Ok(crypto_err(format!("Не удалось прочитать '{}': {}", src, e))),
+                Err(e) => {
+                    wipe_bytes(&mut key);
+                    return Ok(crypto_err(format!("Не удалось прочитать '{}': {}", src, e)));
+                }
             };
-            let plain = match aes_decrypt_raw(&enc, &key) {
+            let plain = aes_decrypt_raw(&enc, &key);
+            wipe_bytes(&mut key);
+            let plain = match plain {
                 Ok(b) => b,
                 Err(e) => return Ok(e),
             };
@@ -172,22 +232,59 @@ pub fn call_crypto(method: &str, args: Vec<Value>, span: Span) -> MlgResult<Valu
         }
         "hmac_sha256" => {
             if args.len() != 2 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>hmac_sha256 ожидает (key, data)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.hmac_sha256 ожидает (key, data)",
+                    span,
+                ));
             }
-            let key = extract_bytes(&args[0], span)?;
+            let mut key = extract_bytes(&args[0], span)?;
             let data = extract_bytes(&args[1], span)?;
             let mut mac = match <HmacSha256 as Mac>::new_from_slice(&key) {
                 Ok(m) => m,
-                Err(e) => return Ok(crypto_err(format!("Ошибка инициализации HMAC: {}", e))),
+                Err(e) => {
+                    wipe_bytes(&mut key);
+                    return Ok(crypto_err(format!("Ошибка инициализации HMAC: {}", e)));
+                }
             };
+            wipe_bytes(&mut key);
             mac.update(&data);
-            Ok(ok_val(Value::String(bytes_to_hex(mac.finalize().into_bytes().as_slice()))))
+            Ok(ok_val(Value::String(bytes_to_hex(
+                mac.finalize().into_bytes().as_slice(),
+            ))))
+        }
+        "hmac_sha512" => {
+            if args.len() != 2 {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.hmac_sha512 ожидает (key, data)",
+                    span,
+                ));
+            }
+            let mut key = extract_bytes(&args[0], span)?;
+            let data = extract_bytes(&args[1], span)?;
+            let mut mac = match <HmacSha512 as Mac>::new_from_slice(&key) {
+                Ok(m) => m,
+                Err(e) => {
+                    wipe_bytes(&mut key);
+                    return Ok(crypto_err(format!("Ошибка инициализации HMAC-SHA512: {}", e)));
+                }
+            };
+            wipe_bytes(&mut key);
+            mac.update(&data);
+            Ok(ok_val(Value::String(bytes_to_hex(
+                mac.finalize().into_bytes().as_slice(),
+            ))))
         }
         "pbkdf2" => {
             if args.len() < 2 || args.len() > 4 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>pbkdf2 ожидает (password, salt [, iterations [, out_len]])", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.pbkdf2 ожидает (password, salt [, iterations [, out_len]])",
+                    span,
+                ));
             }
-            let pass = extract_bytes(&args[0], span)?;
+            let mut pass = extract_bytes(&args[0], span)?;
             let salt = extract_bytes(&args[1], span)?;
             let rounds = if args.len() >= 3 {
                 args[2].as_i64(span)?.clamp(1, 10_000_000) as u32
@@ -201,46 +298,75 @@ pub fn call_crypto(method: &str, args: Vec<Value>, span: Span) -> MlgResult<Valu
             };
             let mut out = vec![0u8; out_len];
             pbkdf2_hmac::<Sha256>(&pass, &salt, rounds, &mut out);
+            wipe_bytes(&mut pass);
             Ok(ok_val(Value::Bytes(Rc::new(RefCell::new(out)))))
         }
         "argon2_hash" => {
             if args.len() != 1 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>argon2_hash ожидает 1 аргумент (password)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.argon2_hash ожидает 1 аргумент (password)",
+                    span,
+                ));
             }
-            let pass = args[0].as_string(span)?;
+            let mut pass = args[0].as_string(span)?;
             let mut salt_raw = [0u8; 16];
             OsRng.fill_bytes(&mut salt_raw);
             let salt = match SaltString::encode_b64(&salt_raw) {
                 Ok(s) => s,
-                Err(e) => return Ok(crypto_err(format!("Ошибка генерации соли Argon2: {}", e))),
+                Err(e) => {
+                    unsafe { wipe_bytes(pass.as_bytes_mut()) };
+                    return Ok(crypto_err(format!("Ошибка генерации соли Argon2: {}", e)));
+                }
             };
-            match Argon2::default().hash_password(pass.as_bytes(), &salt) {
+            let res = Argon2::default().hash_password(pass.as_bytes(), &salt);
+            unsafe { wipe_bytes(pass.as_bytes_mut()) };
+            wipe_bytes(&mut salt_raw);
+            match res {
                 Ok(ph) => Ok(ok_val(Value::String(ph.to_string()))),
                 Err(e) => Ok(crypto_err(format!("Ошибка хеширования Argon2: {}", e))),
             }
         }
         "argon2_verify" => {
             if args.len() != 2 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>argon2_verify ожидает (password, phc_hash)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.argon2_verify ожидает (password, phc_hash)",
+                    span,
+                ));
             }
-            let pass = args[0].as_string(span)?;
+            let mut pass = args[0].as_string(span)?;
             let hash_str = args[1].as_string(span)?;
             let parsed = match PasswordHash::new(&hash_str) {
                 Ok(p) => p,
-                Err(e) => return Ok(crypto_err(format!("Некорректный формат хеша Argon2: {}", e))),
+                Err(e) => {
+                    unsafe { wipe_bytes(pass.as_bytes_mut()) };
+                    return Ok(crypto_err(format!("Некорректный формат хеша Argon2: {}", e)));
+                }
             };
-            let valid = Argon2::default().verify_password(pass.as_bytes(), &parsed).is_ok();
+            let valid = Argon2::default()
+                .verify_password(pass.as_bytes(), &parsed)
+                .is_ok();
+            unsafe { wipe_bytes(pass.as_bytes_mut()) };
             Ok(ok_val(Value::Bool(valid)))
         }
         "constant_time_eq" => {
             if args.len() != 2 {
-                return Err(Diagnostic::error(ErrorKind::TypeError, "Crypto->>constant_time_eq ожидает 2 аргумента (a, b)", span));
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Crypto.constant_time_eq ожидает 2 аргумента (a, b)",
+                    span,
+                ));
             }
             let a = extract_bytes(&args[0], span)?;
             let b = extract_bytes(&args[1], span)?;
             Ok(Value::Bool(ct_eq(&a, &b)))
         }
-        _ => Err(Diagnostic::error(ErrorKind::RuntimeError, format!("Неизвестный метод 'Crypto->>{}'", method), span)),
+        _ => Err(Diagnostic::error(
+            ErrorKind::RuntimeError,
+            format!("Неизвестный метод 'Crypto.{}'", method),
+            span,
+        )),
     }
 }
 

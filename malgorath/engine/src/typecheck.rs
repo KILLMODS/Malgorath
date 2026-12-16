@@ -48,6 +48,7 @@ const BUILTIN_MODULES: &[&str] = &[
     "Win64",
     "Time",
     "OS",
+    "Control",
     "Bytes",
     "Map",
     "Mem",
@@ -81,6 +82,13 @@ const BUILTIN_MODULES: &[&str] = &[
     "Random",
     "Net",
     "Thread",
+    "Args",
+    "Audio",
+    "Archive",
+    "Test",
+    "Arrow",
+    "Iter",
+    "Env",
 ];
 
 struct TypeChecker<'a> {
@@ -90,6 +98,11 @@ struct TypeChecker<'a> {
     enums: HashMap<String, EnumDef>,
     structs: HashMap<String, StructDef>,
     consts: HashMap<String, MlgType>,
+    type_aliases: HashMap<String, TypeAliasDef>,
+    traits: HashMap<String, TraitDef>,
+    impls: Vec<ImplDef>,
+    trait_impl_pairs: HashSet<(String, String)>,
+    namespaces: HashMap<String, NamespaceDef>,
     bound_modules: HashSet<String>,
     scopes: Vec<HashMap<String, VarBindingInfo>>,
     diagnostics: Vec<Diagnostic>,
@@ -103,7 +116,7 @@ struct TypeChecker<'a> {
     loop_labels: Vec<Option<String>>,
     arena_depth: usize,
     unsafe_depth: usize,
-    active_generics: HashMap<String, Option<String>>,
+    active_generics: HashMap<String, Vec<String>>,
 }
 
 pub fn check_program(program: &Program) -> CheckReport {
@@ -120,12 +133,23 @@ pub fn check_program_with_arch(
     let mut enums = HashMap::new();
     let mut structs = HashMap::new();
     let mut consts = HashMap::new();
+    let mut type_aliases = HashMap::new();
+    let mut traits = HashMap::new();
+    let mut impls = Vec::new();
+    let mut trait_impl_pairs = HashSet::new();
+    let mut namespaces = HashMap::new();
     let mut bound_modules = HashSet::new();
     let mut arch_libs = Vec::new();
+    let mut diagnostics = Vec::new();
 
     for b in &program.bindings {
         bound_modules.insert(b.module.clone());
         arch_libs.push(b.module.clone());
+    }
+    for u in &program.uses {
+        if let Some(root) = u.path.first() {
+            bound_modules.insert(root.clone());
+        }
     }
 
     for item in &program.items {
@@ -145,15 +169,69 @@ pub fn check_program_with_arch(
             TopLevelItem::Const(c) => {
                 consts.insert(c.name.clone(), c.ty.clone());
             }
+            TopLevelItem::TypeAlias(ta) => {
+                type_aliases.insert(ta.name.clone(), ta.clone());
+            }
+            TopLevelItem::Trait(tr) => {
+                traits.insert(tr.name.clone(), tr.clone());
+            }
+            TopLevelItem::Impl(im) => {
+                if let Some(ref tn) = im.trait_name {
+                    let pair = (tn.clone(), im.target_type.clone());
+                    if !trait_impl_pairs.insert(pair) {
+                        diagnostics.push(Diagnostic::error_with_details(
+                            "E030",
+                            ErrorKind::TraitConflict,
+                            format!(
+                                "Повторная реализация интерфейса '{}' для типа '{}'",
+                                tn, im.target_type
+                            ),
+                            "Удалите дублирующий блок impl Trait for Type.",
+                            im.span,
+                        ));
+                    }
+                }
+                impls.push(im.clone());
+            }
+            TopLevelItem::Namespace(ns) => {
+                namespaces.insert(ns.name.clone(), ns.clone());
+                for sub in &ns.items {
+                    match sub {
+                        TopLevelItem::Enum(e) => {
+                            let mut q = e.clone();
+                            q.name = format!("{}::{}", ns.name, e.name);
+                            enums.insert(q.name.clone(), q);
+                        }
+                        TopLevelItem::Struct(s) => {
+                            let mut q = s.clone();
+                            q.name = format!("{}::{}", ns.name, s.name);
+                            structs.insert(q.name.clone(), q);
+                        }
+                        TopLevelItem::Const(c) => {
+                            consts.insert(format!("{}::{}", ns.name, c.name), c.ty.clone());
+                        }
+                        TopLevelItem::TypeAlias(ta) => {
+                            let mut q = ta.clone();
+                            q.name = format!("{}::{}", ns.name, ta.name);
+                            type_aliases.insert(q.name.clone(), q);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            TopLevelItem::Use(u) => {
+                if let Some(root) = u.path.first() {
+                    bound_modules.insert(root.clone());
+                }
+            }
             TopLevelItem::Include(_) | TopLevelItem::Stmt(_) => {}
         }
     }
 
-    let mut diagnostics = Vec::new();
-    if program.lang_version != "3.3" {
+    if program.lang_version != "3.4" {
         diagnostics.push(Diagnostic::warning(
             format!(
-                "[W001] Версия языка '#[lang({})]' устарела; рекомендуется обновить до '#[lang(3.3)]' (malgo-raf --migrate)",
+                "[W001] Версия языка '#[lang({})]' устарела; рекомендуется обновить до '#[lang(3.4)]' (malgo-raf --migrate)",
                 program.lang_version
             ),
             program.entry_span,
@@ -173,6 +251,11 @@ pub fn check_program_with_arch(
         enums,
         structs,
         consts,
+        type_aliases,
+        traits,
+        impls,
+        trait_impl_pairs,
+        namespaces,
         bound_modules,
         scopes: vec![HashMap::new()],
         diagnostics,
@@ -261,6 +344,12 @@ impl<'a> TypeChecker<'a> {
         for k in self.consts.keys() {
             out.push(k.clone());
         }
+        for k in self.traits.keys() {
+            out.push(k.clone());
+        }
+        for k in self.namespaces.keys() {
+            out.push(k.clone());
+        }
         for m in BUILTIN_MODULES {
             out.push((*m).to_string());
         }
@@ -273,6 +362,9 @@ impl<'a> TypeChecker<'a> {
                 MlgType::Generic(name.clone())
             }
             MlgType::Array(inner) => MlgType::Array(Box::new(self.normalize_generic_type(inner))),
+            MlgType::Tuple(elems) => {
+                MlgType::Tuple(elems.iter().map(|t| self.normalize_generic_type(t)).collect())
+            }
             MlgType::Option(inner) => MlgType::Option(Box::new(self.normalize_generic_type(inner))),
             MlgType::Result(o, e) => MlgType::Result(
                 Box::new(self.normalize_generic_type(o)),
@@ -282,15 +374,151 @@ impl<'a> TypeChecker<'a> {
                 Box::new(self.normalize_generic_type(k)),
                 Box::new(self.normalize_generic_type(v)),
             ),
+            MlgType::Set(inner) => MlgType::Set(Box::new(self.normalize_generic_type(inner))),
+            MlgType::Stack(inner) => MlgType::Stack(Box::new(self.normalize_generic_type(inner))),
+            MlgType::Queue(inner) => MlgType::Queue(Box::new(self.normalize_generic_type(inner))),
+            MlgType::Deque(inner) => MlgType::Deque(Box::new(self.normalize_generic_type(inner))),
+            MlgType::Heap(inner) => MlgType::Heap(Box::new(self.normalize_generic_type(inner))),
+            MlgType::LinkedList(inner) => {
+                MlgType::LinkedList(Box::new(self.normalize_generic_type(inner)))
+            }
+            MlgType::SortedMap(k, v) => MlgType::SortedMap(
+                Box::new(self.normalize_generic_type(k)),
+                Box::new(self.normalize_generic_type(v)),
+            ),
+            MlgType::FnType {
+                params,
+                ret,
+                purity,
+                clearance,
+            } => MlgType::FnType {
+                params: params.iter().map(|t| self.normalize_generic_type(t)).collect(),
+                ret: Box::new(self.normalize_generic_type(ret)),
+                purity: *purity,
+                clearance: *clearance,
+            },
             other => other.clone(),
         }
     }
 
     fn normalize_type_with_defs(&self, ty: &MlgType) -> MlgType {
+        let mut visited = HashSet::new();
+        self.normalize_type_inner(ty, &mut visited)
+    }
+
+    fn normalize_type_inner(&self, ty: &MlgType, visited: &mut HashSet<String>) -> MlgType {
         match ty {
-            MlgType::Rune(name) if self.structs.contains_key(name) => MlgType::Struct(name.clone()),
-            MlgType::Rune(name) if self.enums.contains_key(name) => MlgType::Enum(name.clone()),
+            MlgType::Rune(name) => {
+                if self.active_generics.contains_key(name) {
+                    return MlgType::Generic(name.clone());
+                }
+                if let Some(ta) = self.type_aliases.get(name) {
+                    if visited.insert(name.clone()) {
+                        return self.normalize_type_inner(&ta.target, visited);
+                    }
+                }
+                if self.structs.contains_key(name) {
+                    MlgType::Struct(name.clone())
+                } else if self.enums.contains_key(name) {
+                    MlgType::Enum(name.clone())
+                } else if self.traits.contains_key(name) {
+                    MlgType::TraitObj(name.clone())
+                } else {
+                    MlgType::Rune(name.clone())
+                }
+            }
+            MlgType::Tuple(elems) => MlgType::Tuple(
+                elems
+                    .iter()
+                    .map(|e| self.normalize_type_inner(e, visited))
+                    .collect(),
+            ),
+            MlgType::Array(inner) => {
+                MlgType::Array(Box::new(self.normalize_type_inner(inner, visited)))
+            }
+            MlgType::Option(inner) => {
+                MlgType::Option(Box::new(self.normalize_type_inner(inner, visited)))
+            }
+            MlgType::Result(o, e) => MlgType::Result(
+                Box::new(self.normalize_type_inner(o, visited)),
+                Box::new(self.normalize_type_inner(e, visited)),
+            ),
+            MlgType::Map(k, v) => MlgType::Map(
+                Box::new(self.normalize_type_inner(k, visited)),
+                Box::new(self.normalize_type_inner(v, visited)),
+            ),
             other => self.normalize_generic_type(other),
+        }
+    }
+
+    fn has_trait_impl(&self, ty_name: &str, trait_name: &str) -> bool {
+        if matches!(
+            trait_name,
+            "numeric" | "comparable" | "Debug" | "Display" | "Clone" | "Eq" | "Ord"
+        ) && self.is_builtin_trait_satisfied(ty_name, trait_name)
+        {
+            return true;
+        }
+        if self
+            .trait_impl_pairs
+            .contains(&(trait_name.to_string(), ty_name.to_string()))
+        {
+            return true;
+        }
+        // Наследование rune
+        let mut cur = ty_name;
+        let mut seen = HashSet::new();
+        while let Some(r) = self.runes.get(cur) {
+            if let Some(ref parent) = r.parent {
+                if self
+                    .trait_impl_pairs
+                    .contains(&(trait_name.to_string(), parent.clone()))
+                {
+                    return true;
+                }
+                if !seen.insert(parent.clone()) {
+                    break;
+                }
+                cur = parent;
+            } else {
+                break;
+            }
+        }
+        false
+    }
+
+    fn is_builtin_trait_satisfied(&self, ty_name: &str, trait_name: &str) -> bool {
+        let is_prim_num = matches!(
+            ty_name,
+            "int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "float" | "double" | "byte"
+        );
+        match trait_name {
+            "numeric" => is_prim_num || matches!(ty_name, "bigint" | "ratio" | "decimal"),
+            "comparable" | "Eq" | "Ord" => {
+                is_prim_num || matches!(ty_name, "string" | "char" | "bool" | "bigint" | "ratio" | "decimal")
+            }
+            "Display" | "Debug" | "Clone" => {
+                is_prim_num
+                    || matches!(
+                        ty_name,
+                        "string" | "char" | "bool" | "vector2" | "vector3" | "complex" | "bytes"
+                    )
+            }
+            _ => false,
+        }
+    }
+
+    fn type_satisfies_bound(&self, ty: &MlgType, bound: &str) -> bool {
+        if *ty == MlgType::Any || matches!(ty, MlgType::Generic(_)) {
+            return true;
+        }
+        match bound {
+            "numeric" => ty.is_numeric(),
+            "comparable" => ty.is_comparable(),
+            other => {
+                let tname = ty.display_name();
+                self.has_trait_impl(&tname, other)
+            }
         }
     }
 
@@ -327,15 +555,20 @@ impl<'a> TypeChecker<'a> {
             ));
         }
 
-        // Сначала проверяем const / enum / struct верхнего уровня и объявляем const в глобальной области
         let mut top_consts = Vec::new();
         let mut top_enums = Vec::new();
         let mut top_structs = Vec::new();
+        let mut top_traits = Vec::new();
+        let mut top_impls = Vec::new();
+        let mut top_namespaces = Vec::new();
         for item in &self.program.items {
             match item {
                 TopLevelItem::Const(c) => top_consts.push(c.clone()),
                 TopLevelItem::Enum(e) => top_enums.push(e.clone()),
                 TopLevelItem::Struct(s) => top_structs.push(s.clone()),
+                TopLevelItem::Trait(t) => top_traits.push(t.clone()),
+                TopLevelItem::Impl(im) => top_impls.push(im.clone()),
+                TopLevelItem::Namespace(ns) => top_namespaces.push(ns.clone()),
                 _ => {}
             }
         }
@@ -347,6 +580,15 @@ impl<'a> TypeChecker<'a> {
         }
         for c in &top_consts {
             self.check_const(c);
+        }
+        for tr in &top_traits {
+            self.check_trait(tr);
+        }
+        for im in &top_impls {
+            self.check_impl(im);
+        }
+        for ns in &top_namespaces {
+            self.check_namespace(ns);
         }
 
         let rune_list: Vec<&RuneDef> = self.runes.values().copied().collect();
@@ -362,6 +604,196 @@ impl<'a> TypeChecker<'a> {
         for item in &self.program.items {
             if let TopLevelItem::Stmt(st) = item {
                 self.check_stmt(st);
+            }
+        }
+    }
+
+    fn check_trait(&mut self, tr: &TraitDef) {
+        for sup in &tr.super_traits {
+            if !self.traits.contains_key(sup)
+                && !matches!(sup.as_str(), "Eq" | "Ord" | "Clone" | "Display" | "Debug" | "numeric" | "comparable")
+            {
+                self.diagnostics.push(Diagnostic::error_with_details(
+                    "E029",
+                    ErrorKind::TraitError,
+                    format!("Неизвестный базовый интерфейс '{}' в trait '{}'", sup, tr.name),
+                    "Объявите базовый trait выше в файле или подключите модуль.",
+                    tr.span,
+                ));
+            }
+        }
+        let mut seen_methods = HashSet::new();
+        for m in &tr.methods {
+            if !seen_methods.insert(m.name.clone()) {
+                self.diagnostics.push(Diagnostic::error_with_details(
+                    "E030",
+                    ErrorKind::TraitConflict,
+                    format!("Дублирующийся метод '{}' в trait '{}'", m.name, tr.name),
+                    "Удалите или переименуйте дублирующийся метод в интерфейсе.",
+                    m.span,
+                ));
+            }
+            if let Some(ref body) = m.default_body {
+                let prev_ret = self.current_return_type.clone();
+                let prev_purity = self.current_purity;
+                self.current_return_type = Some(self.normalize_type_with_defs(&m.return_type));
+                self.current_purity = m.purity;
+                self.with_scope(|tc| {
+                    tc.declare_var("self".to_string(), MlgType::Any, Mutability::Imm);
+                    for p in &m.params {
+                        let pty = tc.normalize_type_with_defs(&p.ty);
+                        tc.declare_var(p.name.clone(), pty, Mutability::Imm);
+                    }
+                    for st in body {
+                        tc.check_stmt(st);
+                    }
+                });
+                self.current_return_type = prev_ret;
+                self.current_purity = prev_purity;
+            }
+        }
+    }
+
+    fn check_impl(&mut self, im: &ImplDef) {
+        let prev_generics = self.active_generics.clone();
+        for gp in &im.type_params {
+            let mut b = gp.bounds.clone();
+            if let Some(ref single) = gp.bound {
+                if !b.contains(single) {
+                    b.push(single.clone());
+                }
+            }
+            self.active_generics.insert(gp.name.clone(), b);
+        }
+
+        if let Some(ref tname) = im.trait_name {
+            if let Some(tr) = self.traits.get(tname).cloned() {
+                let mut impl_methods: HashMap<String, &SealDef> = HashMap::new();
+                for m in &im.methods {
+                    if impl_methods.insert(m.name.clone(), m).is_some() {
+                        self.diagnostics.push(Diagnostic::error_with_details(
+                            "E030",
+                            ErrorKind::TraitConflict,
+                            format!(
+                                "Повторная реализация метода '{}' в impl {} for {}",
+                                m.name, tname, im.target_type
+                            ),
+                            "Оставьте единственную реализацию метода.",
+                            m.span,
+                        ));
+                    }
+                }
+                for req_const in &tr.consts {
+                    if req_const.default_expr.is_none()
+                        && !im.consts.iter().any(|c| c.name == req_const.name)
+                    {
+                        self.diagnostics.push(Diagnostic::error_with_details(
+                            "E029",
+                            ErrorKind::TraitError,
+                            format!(
+                                "В impl {} for {} не определена обязательная константа '{}'",
+                                tname, im.target_type, req_const.name
+                            ),
+                            format!("Добавьте: const {}: {} := ...;", req_const.name, req_const.ty.display_name()),
+                            im.span,
+                        ));
+                    }
+                }
+                for req_m in &tr.methods {
+                    match impl_methods.get(&req_m.name) {
+                        None if req_m.default_body.is_none() => {
+                            self.diagnostics.push(Diagnostic::error_with_details(
+                                "E029",
+                                ErrorKind::TraitError,
+                                format!(
+                                    "В impl {} for {} не реализован обязательный метод '{}'",
+                                    tname, im.target_type, req_m.name
+                                ),
+                                format!("Реализуйте метод seal {}(...) -> {} в блоке impl.", req_m.name, req_m.return_type.display_name()),
+                                im.span,
+                            ));
+                        }
+                        Some(m_def) => {
+                            if m_def.params.len() != req_m.params.len() {
+                                self.diagnostics.push(Diagnostic::error_with_details(
+                                    "E029",
+                                    ErrorKind::TraitError,
+                                    format!(
+                                        "Метод '{}::{}' имеет {} параметр(ов), а интерфейс '{}' требует {}",
+                                        im.target_type,
+                                        req_m.name,
+                                        m_def.params.len(),
+                                        tname,
+                                        req_m.params.len()
+                                    ),
+                                    "Приведите список параметров к сигнатуре trait.",
+                                    m_def.span,
+                                ));
+                            }
+                            let exp_ret = self.normalize_type_with_defs(&req_m.return_type);
+                            let act_ret = self.normalize_type_with_defs(&m_def.return_type);
+                            if exp_ret != act_ret
+                                && exp_ret != MlgType::Any
+                                && act_ret != MlgType::Any
+                                && !matches!(exp_ret, MlgType::Generic(_))
+                            {
+                                self.diagnostics.push(Diagnostic::error_with_details(
+                                    "E029",
+                                    ErrorKind::TraitError,
+                                    format!(
+                                        "Возвращаемый тип метода '{}::{}' ('{}') не совпадает с trait '{}' ('{}')",
+                                        im.target_type,
+                                        req_m.name,
+                                        act_ret.display_name(),
+                                        tname,
+                                        exp_ret.display_name()
+                                    ),
+                                    "Измените возвращаемый тип на ожидаемый интерфейсом.",
+                                    m_def.span,
+                                ));
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            } else if !matches!(
+                tname.as_str(),
+                "Add" | "Sub" | "Mul" | "Div" | "Mod" | "Eq" | "Ord" | "Display" | "Debug" | "Clone"
+            ) {
+                self.diagnostics.push(Diagnostic::error_with_details(
+                    "E029",
+                    ErrorKind::TraitError,
+                    format!("Неизвестный интерфейс trait '{}' в блоке impl", tname),
+                    "Проверьте имя trait или подключите модуль.",
+                    im.span,
+                ));
+            }
+        }
+
+        for c in &im.consts {
+            self.check_const(c);
+        }
+        let target_owner = im.target_type.clone();
+        for m in &im.methods {
+            self.check_seal(m, Some(&target_owner));
+        }
+
+        self.active_generics = prev_generics;
+    }
+
+    fn check_namespace(&mut self, ns: &NamespaceDef) {
+        for item in &ns.items {
+            match item {
+                TopLevelItem::Enum(e) => self.check_enum(e),
+                TopLevelItem::Struct(s) => self.check_struct(s),
+                TopLevelItem::Const(c) => self.check_const(c),
+                TopLevelItem::Trait(t) => self.check_trait(t),
+                TopLevelItem::Impl(im) => self.check_impl(im),
+                TopLevelItem::Rune(r) => self.check_rune(r),
+                TopLevelItem::Seal(s) => self.check_seal(s, None),
+                TopLevelItem::Namespace(inner) => self.check_namespace(inner),
+                TopLevelItem::Stmt(st) => self.check_stmt(st),
+                TopLevelItem::TypeAlias(_) | TopLevelItem::Include(_) | TopLevelItem::Use(_) => {}
             }
         }
     }
@@ -500,7 +932,13 @@ impl<'a> TypeChecker<'a> {
 
         let prev_generics = self.active_generics.clone();
         for gp in &rune.type_params {
-            self.active_generics.insert(gp.name.clone(), gp.bound.clone());
+            let mut b = gp.bounds.clone();
+            if let Some(ref single) = gp.bound {
+                if !b.contains(single) {
+                    b.push(single.clone());
+                }
+            }
+            self.active_generics.insert(gp.name.clone(), b);
         }
 
         self.current_rune = Some(rune.name.clone());
@@ -574,7 +1012,24 @@ impl<'a> TypeChecker<'a> {
         let prev_generics = self.active_generics.clone();
 
         for gp in &seal.type_params {
-            self.active_generics.insert(gp.name.clone(), gp.bound.clone());
+            let mut b = gp.bounds.clone();
+            if let Some(ref single) = gp.bound {
+                if !b.contains(single) {
+                    b.push(single.clone());
+                }
+            }
+            self.active_generics.insert(gp.name.clone(), b);
+        }
+        for wb in &seal.where_bounds {
+            let entry = self
+                .active_generics
+                .entry(wb.type_param.clone())
+                .or_default();
+            for b in &wb.bounds {
+                if !entry.contains(b) {
+                    entry.push(b.clone());
+                }
+            }
         }
 
         self.current_rune = owner_rune.map(|s| s.to_string());
@@ -615,6 +1070,13 @@ impl<'a> TypeChecker<'a> {
         }
 
         self.with_scope(|tc| {
+            if let Some(owner) = owner_rune {
+                tc.declare_var(
+                    "self".to_string(),
+                    MlgType::Rune(owner.to_string()),
+                    Mutability::Mut,
+                );
+            }
             for p in &seal.params {
                 let mutab = match p.mode {
                     ParamMode::In => Mutability::Imm,
@@ -752,6 +1214,36 @@ impl<'a> TypeChecker<'a> {
                 for (i, b) in bindings.iter().enumerate() {
                     let bty = bound_types.get(i).cloned().unwrap_or(MlgType::Any);
                     self.declare_var(b.clone(), bty, Mutability::Imm);
+                }
+            }
+            MatchPattern::Tuple(pats) => {
+                let elem_tys: Vec<MlgType> = match scr_ty {
+                    MlgType::Tuple(v) => v.clone(),
+                    _ => vec![MlgType::Any; pats.len()],
+                };
+                for (i, sub) in pats.iter().enumerate() {
+                    let st = elem_tys.get(i).cloned().unwrap_or(MlgType::Any);
+                    self.bind_match_pattern(sub, &st, arm_span);
+                }
+            }
+            MatchPattern::StructPat { name, fields, span } => {
+                if let Some(st) = self.structs.get(name).cloned() {
+                    for (fname, fpat) in fields {
+                        if let Some(fdef) = st.fields.iter().find(|f| f.name == *fname) {
+                            let fty = self.normalize_type_with_defs(&fdef.ty);
+                            self.bind_match_pattern(fpat, &fty, *span);
+                        } else {
+                            self.diagnostics.push(Diagnostic::error(
+                                ErrorKind::TypeError,
+                                format!("В структуре '{}' нет поля '{}'", name, fname),
+                                *span,
+                            ));
+                        }
+                    }
+                } else {
+                    for (_, fpat) in fields {
+                        self.bind_match_pattern(fpat, &MlgType::Any, *span);
+                    }
                 }
             }
             MatchPattern::Wildcard | MatchPattern::NonePat => {}
@@ -937,6 +1429,59 @@ impl<'a> TypeChecker<'a> {
                 }
                 self.check_memory_tier(name, &norm_ty, *mem_tier, *span);
                 self.declare_var(name.clone(), norm_ty, *mutability);
+            }
+            Stmt::DestructureDecl {
+                mutability,
+                names,
+                ty,
+                expr,
+                span,
+                ..
+            } => {
+                let expr_ty = self.check_expr(expr);
+                let norm_opt = ty.as_ref().map(|t| self.normalize_type_with_defs(t));
+                if let Some(ref exp_ty) = norm_opt {
+                    self.check_assignable(exp_ty, &expr_ty, *span);
+                }
+                let eff_ty = norm_opt.unwrap_or(expr_ty);
+                match eff_ty {
+                    MlgType::Tuple(elems) => {
+                        if elems.len() != names.len() {
+                            self.diagnostics.push(Diagnostic::error(
+                                ErrorKind::TypeError,
+                                format!(
+                                    "Кортеж содержит {} элемент(а/ов), а в деструктуризации указано {}",
+                                    elems.len(),
+                                    names.len()
+                                ),
+                                *span,
+                            ));
+                        }
+                        for (idx, n) in names.iter().enumerate() {
+                            if n != "_" {
+                                let t = elems.get(idx).cloned().unwrap_or(MlgType::Any);
+                                self.declare_var(n.clone(), t, *mutability);
+                            }
+                        }
+                    }
+                    MlgType::Array(inner) => {
+                        for n in names {
+                            if n != "_" {
+                                self.declare_var(n.clone(), (*inner).clone(), *mutability);
+                            }
+                        }
+                    }
+                    _ => {
+                        for n in names {
+                            if n != "_" {
+                                self.declare_var(n.clone(), MlgType::Any, *mutability);
+                            }
+                        }
+                    }
+                }
+            }
+            Stmt::TypeAliasDecl(ta) => {
+                self.type_aliases.insert(ta.name.clone(), ta.clone());
             }
             Stmt::ConstDecl(c) => {
                 self.check_const(c);
@@ -1149,23 +1694,81 @@ impl<'a> TypeChecker<'a> {
                                 ));
                             }
                         }
-                        LoopKind::Each { var_name, iterable } => {
+                        LoopKind::Each {
+                            var_name,
+                            extra_vars,
+                            iterable,
+                        } => {
                             let iter_ty = tc.check_expr(iterable);
-                            let item_ty = match iter_ty {
-                                MlgType::Array(inner)
-                                | MlgType::Set(inner)
-                                | MlgType::Stack(inner)
-                                | MlgType::Queue(inner)
-                                | MlgType::Deque(inner)
-                                | MlgType::Heap(inner)
-                                | MlgType::LinkedList(inner) => *inner,
-                                MlgType::SortedMap(k, _) | MlgType::Map(k, _) => *k,
-                                MlgType::Bitset => MlgType::Int,
-                                MlgType::Bytes => MlgType::Byte,
-                                MlgType::String => MlgType::Char,
-                                _ => MlgType::Any,
-                            };
-                            tc.declare_var(var_name.clone(), item_ty, Mutability::Imm);
+                            if !extra_vars.is_empty() {
+                                match iter_ty {
+                                    MlgType::Map(k, v) | MlgType::SortedMap(k, v) => {
+                                        tc.declare_var(var_name.clone(), *k, Mutability::Imm);
+                                        if let Some(v_name) = extra_vars.first() {
+                                            tc.declare_var(v_name.clone(), *v, Mutability::Imm);
+                                        }
+                                    }
+                                    MlgType::Array(inner) => {
+                                        if let MlgType::Tuple(elems) = *inner {
+                                            tc.declare_var(
+                                                var_name.clone(),
+                                                elems.first().cloned().unwrap_or(MlgType::Any),
+                                                Mutability::Imm,
+                                            );
+                                            for (idx, ev) in extra_vars.iter().enumerate() {
+                                                let t = elems
+                                                    .get(idx + 1)
+                                                    .cloned()
+                                                    .unwrap_or(MlgType::Any);
+                                                tc.declare_var(ev.clone(), t, Mutability::Imm);
+                                            }
+                                        } else {
+                                            tc.declare_var(
+                                                var_name.clone(),
+                                                MlgType::Int,
+                                                Mutability::Imm,
+                                            );
+                                            for ev in extra_vars {
+                                                tc.declare_var(
+                                                    ev.clone(),
+                                                    (*inner).clone(),
+                                                    Mutability::Imm,
+                                                );
+                                            }
+                                        }
+                                    }
+                                    _ => {
+                                        tc.declare_var(
+                                            var_name.clone(),
+                                            MlgType::Any,
+                                            Mutability::Imm,
+                                        );
+                                        for ev in extra_vars {
+                                            tc.declare_var(
+                                                ev.clone(),
+                                                MlgType::Any,
+                                                Mutability::Imm,
+                                            );
+                                        }
+                                    }
+                                }
+                            } else {
+                                let item_ty = match iter_ty {
+                                    MlgType::Array(inner)
+                                    | MlgType::Set(inner)
+                                    | MlgType::Stack(inner)
+                                    | MlgType::Queue(inner)
+                                    | MlgType::Deque(inner)
+                                    | MlgType::Heap(inner)
+                                    | MlgType::LinkedList(inner) => *inner,
+                                    MlgType::SortedMap(k, _) | MlgType::Map(k, _) => *k,
+                                    MlgType::Bitset => MlgType::Int,
+                                    MlgType::Bytes => MlgType::Byte,
+                                    MlgType::String => MlgType::Char,
+                                    _ => MlgType::Any,
+                                };
+                                tc.declare_var(var_name.clone(), item_ty, Mutability::Imm);
+                            }
                         }
                         LoopKind::Infinite => {
                             if !Self::contains_break(body) {
@@ -1453,6 +2056,96 @@ impl<'a> TypeChecker<'a> {
             Expr::Bool(_, _) => MlgType::Bool,
             Expr::Char(_, _) => MlgType::Char,
             Expr::String(_, _) => MlgType::String,
+            Expr::InterpString { parts, .. } => {
+                for part in parts {
+                    if let InterpPart::Expr {
+                        expr,
+                        format_spec,
+                        span,
+                    } = part
+                    {
+                        let _ = self.check_expr(expr);
+                        if let Some(spec) = format_spec {
+                            if !is_valid_interp_spec(spec) {
+                                self.diagnostics.push(Diagnostic::error_with_details(
+                                    "E038",
+                                    ErrorKind::FormatError,
+                                    format!(
+                                        "Недопустимый спецификатор формата ':{}' в интерполяции строки",
+                                        spec
+                                    ),
+                                    "Допустимы :05, :.2, :x, :X, :b, :o, :e, :E, :<10, :>10, :^10.",
+                                    *span,
+                                ));
+                            }
+                        }
+                    }
+                }
+                MlgType::String
+            }
+            Expr::TupleLit(items, _) => {
+                let mut elem_tys = Vec::with_capacity(items.len());
+                for it in items {
+                    elem_tys.push(self.check_expr(it));
+                }
+                MlgType::Tuple(elem_tys)
+            }
+            Expr::StructLit {
+                type_name,
+                fields,
+                span,
+            } => {
+                if let Some(st) = self.structs.get(type_name).cloned() {
+                    let mut provided = HashSet::new();
+                    for (fname, fexpr) in fields {
+                        provided.insert(fname.clone());
+                        let val_ty = self.check_expr(fexpr);
+                        if let Some(fdef) = st.fields.iter().find(|f| f.name == *fname) {
+                            let exp_ty = self.normalize_type_with_defs(&fdef.ty);
+                            self.check_assignable_expr(&exp_ty, fexpr, &val_ty, *span);
+                        } else {
+                            let mut err = Diagnostic::error(
+                                ErrorKind::TypeError,
+                                format!("У структуры '{}' нет поля '{}'", type_name, fname),
+                                *span,
+                            );
+                            if let Some(s) =
+                                suggest_similar(fname, st.fields.iter().map(|f| f.name.as_str()))
+                            {
+                                err = err.with_hint(format!("Возможно, вы имели в виду '{}'?", s));
+                            }
+                            self.diagnostics.push(err);
+                        }
+                    }
+                    for fdef in &st.fields {
+                        if fdef.default_expr.is_none() && !provided.contains(&fdef.name) {
+                            self.diagnostics.push(Diagnostic::error(
+                                ErrorKind::TypeError,
+                                format!(
+                                    "При создании структуры '{}' не указано обязательное поле '{}'",
+                                    type_name, fdef.name
+                                ),
+                                *span,
+                            ));
+                        }
+                    }
+                    MlgType::Struct(type_name.clone())
+                } else {
+                    for (_, fexpr) in fields {
+                        let _ = self.check_expr(fexpr);
+                    }
+                    if self.runes.contains_key(type_name) {
+                        MlgType::Rune(type_name.clone())
+                    } else {
+                        self.diagnostics.push(Diagnostic::error(
+                            ErrorKind::TypeError,
+                            format!("Неизвестная структура '{}' в литерале", type_name),
+                            *span,
+                        ));
+                        MlgType::Any
+                    }
+                }
+            }
             Expr::SelfRef(span) => {
                 if let Some(ref r) = self.current_rune {
                     MlgType::Rune(r.clone())
@@ -1489,11 +2182,15 @@ impl<'a> TypeChecker<'a> {
                 expr_body,
                 ..
             } => {
-                let prev_ret = self.current_return_type.clone();
-                self.current_return_type = return_type
+                let param_tys: Vec<MlgType> = params
+                    .iter()
+                    .map(|p| self.normalize_type_with_defs(&p.ty))
+                    .collect();
+                let mut deduced_ret = return_type
                     .as_ref()
-                    .map(|t| self.normalize_type_with_defs(t))
-                    .or(Some(MlgType::Any));
+                    .map(|t| self.normalize_type_with_defs(t));
+                let prev_ret = self.current_return_type.clone();
+                self.current_return_type = deduced_ret.clone().or(Some(MlgType::Any));
                 self.with_scope(|tc| {
                     for p in params {
                         let pty = tc.normalize_type_with_defs(&p.ty);
@@ -1504,6 +2201,8 @@ impl<'a> TypeChecker<'a> {
                         if let Some(ref expected) = return_type {
                             let norm = tc.normalize_type_with_defs(expected);
                             tc.check_assignable(&norm, &rt, eb.span());
+                        } else {
+                            deduced_ret = Some(rt);
                         }
                     } else {
                         for st in body {
@@ -1512,7 +2211,16 @@ impl<'a> TypeChecker<'a> {
                     }
                 });
                 self.current_return_type = prev_ret;
-                MlgType::Closure
+                if let Some(ret) = deduced_ret {
+                    MlgType::FnType {
+                        params: param_tys,
+                        ret: Box::new(ret),
+                        purity: None,
+                        clearance: None,
+                    }
+                } else {
+                    MlgType::Closure
+                }
             }
             Expr::Ident(name, span) => {
                 if BUILTIN_MODULES.contains(&name.as_str()) {
@@ -1782,6 +2490,8 @@ impl<'a> TypeChecker<'a> {
                             }
                         } else if lt.is_numeric() && rt.is_numeric() {
                             self.resolve_numeric_binop(&lt, &rt, left, right, "+", *span)
+                        } else if self.has_trait_impl(&lt.display_name(), "Add") {
+                            lt
                         } else {
                             self.diagnostics.push(Diagnostic::error(
                                 ErrorKind::TypeError,
@@ -1796,6 +2506,12 @@ impl<'a> TypeChecker<'a> {
                         }
                     }
                     BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                        let op_trait = match op {
+                            BinOp::Sub => "Sub",
+                            BinOp::Mul => "Mul",
+                            BinOp::Div => "Div",
+                            _ => "",
+                        };
                         if lt == MlgType::Complex && rt == MlgType::Complex {
                             MlgType::Complex
                         } else if (*op == BinOp::Mul || *op == BinOp::Sub)
@@ -1815,6 +2531,8 @@ impl<'a> TypeChecker<'a> {
                             MlgType::Any
                         } else if lt.is_numeric() && rt.is_numeric() {
                             self.resolve_numeric_binop(&lt, &rt, left, right, op.symbol(), *span)
+                        } else if !op_trait.is_empty() && self.has_trait_impl(&lt.display_name(), op_trait) {
+                            lt
                         } else {
                             self.diagnostics.push(Diagnostic::error(
                                 ErrorKind::TypeError,
@@ -1835,6 +2553,9 @@ impl<'a> TypeChecker<'a> {
                     | BinOp::BitXor
                     | BinOp::Shl
                     | BinOp::Shr => {
+                        if *op == BinOp::Mod && self.has_trait_impl(&lt.display_name(), "Mod") {
+                            return lt;
+                        }
                         if (!lt.is_integer() && lt != MlgType::Any && !matches!(lt, MlgType::BigInt))
                             || (!rt.is_integer() && rt != MlgType::Any && !matches!(rt, MlgType::BigInt))
                         {
@@ -2280,45 +3001,56 @@ impl<'a> TypeChecker<'a> {
             }
         }
 
-        // Вывод и проверка ограничений обобщённых параметров <T: comparable | numeric>
+        // Вывод и проверка ограничений обобщённых параметров <T: comparable | numeric | Trait> и where
         let mut generic_bindings: HashMap<String, MlgType> = HashMap::new();
-        let gp_bounds: HashMap<String, Option<String>> = seal
-            .type_params
-            .iter()
-            .map(|gp| (gp.name.clone(), gp.bound.clone()))
-            .collect();
+        let mut gp_bounds: HashMap<String, Vec<String>> = HashMap::new();
+        for gp in &seal.type_params {
+            let mut b = gp.bounds.clone();
+            if let Some(ref single) = gp.bound {
+                if !b.contains(single) {
+                    b.push(single.clone());
+                }
+            }
+            gp_bounds.insert(gp.name.clone(), b);
+        }
+        for wb in &seal.where_bounds {
+            let entry = gp_bounds.entry(wb.type_param.clone()).or_default();
+            for b in &wb.bounds {
+                if !entry.contains(b) {
+                    entry.push(b.clone());
+                }
+            }
+        }
 
         for (idx, param) in seal.params.iter().enumerate() {
             if let Some(arg_ty) = arg_types.get(idx) {
                 let p_name = param.ty.display_name();
-                if let Some(bound_opt) = gp_bounds.get(&p_name) {
-                    if let Some(bound) = bound_opt {
-                        match bound.as_str() {
-                            "numeric" if !arg_ty.is_numeric() && *arg_ty != MlgType::Any => {
-                                self.diagnostics.push(Diagnostic::error(
-                                    ErrorKind::TypeError,
-                                    format!(
-                                        "Тип '{}' не удовлетворяет ограничению '{}: numeric' функции '{}'",
-                                        arg_ty.display_name(),
-                                        p_name,
-                                        callee
-                                    ),
-                                    span,
-                                ));
-                            }
-                            "comparable" if !arg_ty.is_comparable() => {
-                                self.diagnostics.push(Diagnostic::error(
-                                    ErrorKind::TypeError,
-                                    format!(
-                                        "Тип '{}' не удовлетворяет ограничению '{}: comparable' функции '{}'",
-                                        arg_ty.display_name(),
-                                        p_name,
-                                        callee
-                                    ),
-                                    span,
-                                ));
-                            }
-                            _ => {}
+                if let Some(bounds) = gp_bounds.get(&p_name) {
+                    for bound in bounds {
+                        if !self.type_satisfies_bound(arg_ty, bound) {
+                            let code = if matches!(bound.as_str(), "numeric" | "comparable") {
+                                "E015"
+                            } else {
+                                "E029"
+                            };
+                            let kind = if code == "E029" {
+                                ErrorKind::TraitError
+                            } else {
+                                ErrorKind::TypeError
+                            };
+                            self.diagnostics.push(Diagnostic::error_with_details(
+                                code,
+                                kind,
+                                format!(
+                                    "Тип '{}' не удовлетворяет ограничению '{}: {}' функции '{}'",
+                                    arg_ty.display_name(),
+                                    p_name,
+                                    bound,
+                                    callee
+                                ),
+                                format!("Реализуйте 'impl {} for {}' или передайте совместимый тип.", bound, arg_ty.display_name()),
+                                span,
+                            ));
                         }
                     }
                     generic_bindings.insert(p_name, arg_ty.clone());
@@ -2623,8 +3355,8 @@ impl<'a> TypeChecker<'a> {
                 }
                 Some(self.stdlib_return_type("Time", method))
             }
-            "OS" => {
-                if !self.bound_modules.contains("OS") {
+            "OS" | "Control" => {
+                if mod_name == "OS" && !self.bound_modules.contains("OS") {
                     self.diagnostics.push(Diagnostic::error_with_details(
                         "E003",
                         ErrorKind::PrologueError,
@@ -2640,8 +3372,8 @@ impl<'a> TypeChecker<'a> {
                     self.diagnostics.push(Diagnostic::error(
                         ErrorKind::PurityViolationError,
                         format!(
-                            "Нельзя вызывать 'OS->>{}()' без контракта '[purity: sys]'",
-                            method
+                            "Нельзя вызывать '{}->>{}()' без контракта '[purity: sys]'",
+                            mod_name, method
                         ),
                         span,
                     ));
@@ -2655,7 +3387,7 @@ impl<'a> TypeChecker<'a> {
                         span,
                     ));
                 }
-                Some(self.stdlib_return_type("OS", method))
+                Some(self.stdlib_return_type(mod_name, method))
             }
             "Mem" => {
                 if self.unsafe_depth == 0
@@ -2743,13 +3475,16 @@ impl<'a> TypeChecker<'a> {
                 }
                 Some(self.stdlib_return_type("Net", method))
             }
-            "Console" | "Db" | "Log" | "Image" | "Gui" | "Thread" | "Patch" => {
+            "Console" | "Db" | "Log" | "Image" | "Gui" | "Thread" | "Patch" | "Audio"
+            | "Arrow" | "Archive" | "Env" => {
                 if self.current_purity < PurityLevel::Io
                     && !matches!(
                         (mod_name, method),
                         ("Thread", "available_parallelism" | "cpu_count")
                             | ("Diff", _)
                             | ("Patch", "create")
+                            | ("Audio", "mix")
+                            | ("Env", "get" | "has" | "keys")
                     )
                 {
                     self.diagnostics.push(Diagnostic::error(
@@ -2766,7 +3501,7 @@ impl<'a> TypeChecker<'a> {
             "Algebra" | "Geometry" | "Calculus" | "Complex" | "Bytes" | "Map" | "Set"
             | "Stack" | "Queue" | "Deque" | "Heap" | "SortedMap" | "LinkedList" | "Bitset"
             | "Collections" | "Format" | "Disasm" | "Diff" | "Text" | "Regex" | "Crypto"
-            | "BigNum" | "Hash" | "Compress" | "Data" | "Random" => {
+            | "BigNum" | "Hash" | "Compress" | "Data" | "Random" | "Args" | "Test" | "Iter" => {
                 Some(self.stdlib_return_type(mod_name, method))
             }
             _ => None,
@@ -3057,7 +3792,30 @@ impl<'a> TypeChecker<'a> {
                     Some((MlgType::Any, Mutability::Mut))
                 }
             }
-            MlgType::Any => Some((MlgType::Any, Mutability::Mut)),
+            MlgType::Tuple(elems) => {
+                if let Ok(idx) = field.parse::<usize>() {
+                    if let Some(elem_ty) = elems.get(idx) {
+                        return Some((elem_ty.clone(), Mutability::Imm));
+                    }
+                    self.diagnostics.push(Diagnostic::error(
+                        ErrorKind::TypeError,
+                        format!(
+                            "Индекс кортежа '.{}' выходит за предел длины {}",
+                            idx,
+                            elems.len()
+                        ),
+                        span,
+                    ));
+                    return None;
+                }
+                self.diagnostics.push(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    format!("У кортежа ожидается числовой индекс (.0, .1, ...), получено '.{}'", field),
+                    span,
+                ));
+                None
+            }
+            MlgType::TraitObj(_) | MlgType::Any => Some((MlgType::Any, Mutability::Mut)),
             other => {
                 self.diagnostics.push(Diagnostic::error(
                     ErrorKind::TypeError,
@@ -3139,6 +3897,9 @@ impl<'a> TypeChecker<'a> {
                     }
                     return ret;
                 }
+                if let Some(ret) = self.check_impl_method_call(rname, method, arg_count, span) {
+                    return ret;
+                }
                 let mut err = Diagnostic::error(
                     ErrorKind::TypeError,
                     format!("У класса rune '{}' нет метода '{}'", rname, method),
@@ -3148,6 +3909,27 @@ impl<'a> TypeChecker<'a> {
                     err = err.with_hint(format!("Возможно, вы имели в виду '{}'?", s));
                 }
                 self.diagnostics.push(err);
+                MlgType::Any
+            }
+            MlgType::Struct(sname) | MlgType::Enum(sname) => {
+                if let Some(ret) = self.check_impl_method_call(sname, method, arg_count, span) {
+                    return ret;
+                }
+                MlgType::Any
+            }
+            MlgType::TraitObj(tname) => {
+                if let Some(tr) = self.traits.get(tname).cloned() {
+                    if let Some(m) = tr.methods.iter().find(|m| m.name == method) {
+                        return self.normalize_type_with_defs(&m.return_type);
+                    }
+                    self.diagnostics.push(Diagnostic::error_with_details(
+                        "E029",
+                        ErrorKind::TraitError,
+                        format!("В интерфейсе '{}' нет метода '{}'", tname, method),
+                        "Проверьте объявление trait.",
+                        span,
+                    ));
+                }
                 MlgType::Any
             }
             MlgType::Matrix => match method {
@@ -3170,13 +3952,23 @@ impl<'a> TypeChecker<'a> {
                 _ => MlgType::Any,
             },
             MlgType::Array(inner) => match method {
-                "len" => MlgType::Int,
+                "len" | "count" => MlgType::Int,
                 "push" | "sort" | "clear" | "reverse" | "sort_by" | "for_each" => MlgType::Void,
-                "pop" | "find" | "first" | "last" => MlgType::Option(inner.clone()),
+                "pop" | "find" | "first" | "last" | "min" | "max" => MlgType::Option(inner.clone()),
                 "contains" | "any" | "all" | "is_empty" => MlgType::Bool,
-                "slice" | "filter" | "enumerate" | "zip" => MlgType::Array(inner.clone()),
+                "slice" | "filter" | "take" | "skip" | "chain" | "collect" | "iter" => {
+                    MlgType::Array(inner.clone())
+                }
+                "enumerate" => MlgType::Array(Box::new(MlgType::Tuple(vec![
+                    MlgType::Int,
+                    (**inner).clone(),
+                ]))),
+                "zip" => MlgType::Array(Box::new(MlgType::Tuple(vec![
+                    (**inner).clone(),
+                    MlgType::Any,
+                ]))),
                 "map" => MlgType::Array(Box::new(MlgType::Any)),
-                "reduce" => MlgType::Any,
+                "reduce" | "sum" => MlgType::Any,
                 "join" => MlgType::String,
                 _ => MlgType::Any,
             },
@@ -3205,7 +3997,7 @@ impl<'a> TypeChecker<'a> {
                 "len" => MlgType::Int,
                 "clear" => MlgType::Void,
                 "union" | "intersect" | "diff" => MlgType::Set(inner.clone()),
-                "to_array" => MlgType::Array(inner.clone()),
+                "to_array" | "iter" | "collect" => MlgType::Array(inner.clone()),
                 _ => MlgType::Any,
             },
             MlgType::Stack(inner) | MlgType::Queue(inner) | MlgType::Deque(inner)
@@ -3215,7 +4007,7 @@ impl<'a> TypeChecker<'a> {
                 | "peek_front" | "peek_back" => MlgType::Option(inner.clone()),
                 "len" => MlgType::Int,
                 "is_empty" => MlgType::Bool,
-                "to_array" => MlgType::Array(inner.clone()),
+                "to_array" | "iter" | "collect" => MlgType::Array(inner.clone()),
                 _ => MlgType::Any,
             },
             MlgType::Bitset => match method {
@@ -3227,13 +4019,19 @@ impl<'a> TypeChecker<'a> {
             },
             MlgType::Option(inner) => match method {
                 "is_some" | "is_none" => MlgType::Bool,
-                "unwrap" | "unwrap_or" => (**inner).clone(),
+                "unwrap" | "unwrap_or" | "expect" => (**inner).clone(),
+                "map" | "and_then" => MlgType::Option(Box::new(MlgType::Any)),
+                "ok_or" => MlgType::Result(inner.clone(), Box::new(MlgType::Any)),
                 _ => MlgType::Any,
             },
-            MlgType::Result(ok_t, _) => match method {
+            MlgType::Result(ok_t, err_t) => match method {
                 "is_ok" | "is_err" => MlgType::Bool,
-                "unwrap" | "unwrap_or" => (**ok_t).clone(),
+                "unwrap" | "unwrap_or" | "expect" => (**ok_t).clone(),
                 "err_message" => MlgType::String,
+                "map" | "and_then" => MlgType::Result(Box::new(MlgType::Any), err_t.clone()),
+                "map_err" => MlgType::Result(ok_t.clone(), Box::new(MlgType::Any)),
+                "ok" => MlgType::Option(ok_t.clone()),
+                "err" => MlgType::Option(err_t.clone()),
                 _ => MlgType::Any,
             },
             MlgType::String => match method {
@@ -3252,8 +4050,69 @@ impl<'a> TypeChecker<'a> {
                 }
                 _ => MlgType::Any,
             },
-            _ => MlgType::Any,
+            other => {
+                let oname = other.display_name();
+                if let Some(ret) = self.check_impl_method_call(&oname, method, arg_count, span) {
+                    return ret;
+                }
+                MlgType::Any
+            }
         }
+    }
+
+    fn check_impl_method_call(
+        &mut self,
+        type_name: &str,
+        method: &str,
+        arg_count: usize,
+        span: Span,
+    ) -> Option<MlgType> {
+        for im in &self.impls {
+            if im.target_type == type_name {
+                if let Some(m) = im.methods.iter().find(|m| m.name == method) {
+                    let min_req = m
+                        .params
+                        .iter()
+                        .filter(|p| p.default_expr.is_none() && !p.is_variadic)
+                        .count();
+                    if m.purity > self.current_purity {
+                        self.diagnostics.push(Diagnostic::error(
+                            ErrorKind::PurityViolationError,
+                            format!(
+                                "Нельзя вызвать метод '{}' с '[purity: {}]' из контекста '[purity: {}]'",
+                                method,
+                                m.purity.as_str(),
+                                self.current_purity.as_str()
+                            ),
+                            span,
+                        ));
+                    }
+                    if arg_count < min_req || arg_count > m.params.len() {
+                        self.diagnostics.push(Diagnostic::error(
+                            ErrorKind::TypeError,
+                            format!(
+                                "Метод '{}'->>'{}' ожидает {}..{} аргумент(ов), передано {}",
+                                type_name,
+                                method,
+                                min_req,
+                                m.params.len(),
+                                arg_count
+                            ),
+                            span,
+                        ));
+                    }
+                    return Some(self.normalize_type_with_defs(&m.return_type));
+                }
+                if let Some(ref tname) = im.trait_name {
+                    if let Some(tr) = self.traits.get(tname) {
+                        if let Some(tm) = tr.methods.iter().find(|m| m.name == method && m.default_body.is_some()) {
+                            return Some(self.normalize_type_with_defs(&tm.return_type));
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn stdlib_return_type(&self, module: &str, method: &str) -> MlgType {
@@ -3577,6 +4436,95 @@ impl<'a> TypeChecker<'a> {
             ("Ffi", "pack_struct") => MlgType::Bytes,
             ("Ffi", _) => MlgType::Any,
 
+            ("Args", "flag" | "has") => MlgType::Bool,
+            ("Args", "get" | "opt") => MlgType::Option(Box::new(MlgType::String)),
+            ("Args", "get_or" | "subcommand" | "usage" | "program_name") => MlgType::String,
+            ("Args", "get_int") => MlgType::Result(
+                Box::new(MlgType::Int),
+                Box::new(MlgType::Rune("ParseError".to_string())),
+            ),
+            ("Args", "get_double") => MlgType::Result(
+                Box::new(MlgType::Double),
+                Box::new(MlgType::Rune("ParseError".to_string())),
+            ),
+            ("Args", "positional" | "raw") => MlgType::Array(Box::new(MlgType::String)),
+            ("Args", "parse") => MlgType::Result(
+                Box::new(MlgType::Map(
+                    Box::new(MlgType::String),
+                    Box::new(MlgType::String),
+                )),
+                Box::new(MlgType::Rune("ParseError".to_string())),
+            ),
+            ("Args", _) => MlgType::Any,
+
+            ("Audio", "play" | "synth_tone" | "synth_wave" | "record") => MlgType::Result(
+                Box::new(MlgType::Int),
+                Box::new(MlgType::Rune("AudioError".to_string())),
+            ),
+            ("Audio", "is_playing" | "available") => MlgType::Bool,
+            ("Audio", "duration") => MlgType::Double,
+            ("Audio", "load" | "save_wav" | "mix") => MlgType::Result(
+                Box::new(MlgType::Any),
+                Box::new(MlgType::Rune("AudioError".to_string())),
+            ),
+            ("Audio", "stop" | "pause" | "resume" | "set_volume" | "beep") => MlgType::Void,
+            ("Audio", _) => MlgType::Any,
+
+            ("Archive", "list_zip" | "list_tar") => MlgType::Result(
+                Box::new(MlgType::Array(Box::new(MlgType::String))),
+                Box::new(MlgType::Rune("ArchiveError".to_string())),
+            ),
+            ("Archive", "compress" | "decompress" | "read_entry") => MlgType::Result(
+                Box::new(MlgType::Bytes),
+                Box::new(MlgType::Rune("ArchiveError".to_string())),
+            ),
+            ("Archive", "create_zip" | "extract_zip" | "create_tar" | "extract_tar" | "create_tar_gz" | "extract_tar_gz") => MlgType::Result(
+                Box::new(MlgType::Void),
+                Box::new(MlgType::Rune("ArchiveError".to_string())),
+            ),
+            ("Archive", _) => MlgType::Any,
+
+            ("Test", "assert" | "assert_eq" | "assert_ne" | "assert_near" | "assert_true" | "assert_false" | "assert_ok" | "assert_err" | "assert_contains" | "fail") => MlgType::Void,
+            ("Test", "fuzz_run" | "summary") => MlgType::Map(Box::new(MlgType::String), Box::new(MlgType::Int)),
+            ("Test", "approx_eq") => MlgType::Bool,
+            ("Test", _) => MlgType::Any,
+
+            ("Arrow", "x" | "y" | "heading" | "angle") => MlgType::Double,
+            ("Arrow", "is_down" | "is_visible") => MlgType::Bool,
+            ("Arrow", "pos") => MlgType::Vector2,
+            ("Arrow", "save_svg" | "save_png" | "export_svg") => MlgType::Result(
+                Box::new(MlgType::Void),
+                Box::new(MlgType::Rune("ArrowError".to_string())),
+            ),
+            ("Arrow", "new" | "window") => MlgType::Int,
+            ("Arrow", _) => MlgType::Void,
+
+            ("Control", "position" | "screen_size") => MlgType::Tuple(vec![MlgType::Int, MlgType::Int]),
+            ("Control", "is_key_down") => MlgType::Bool,
+            ("Control", "clipboard_get") => MlgType::Result(
+                Box::new(MlgType::String),
+                Box::new(MlgType::Rune("ControlError".to_string())),
+            ),
+            ("Control", "adb_devices" | "list_windows") => MlgType::Result(
+                Box::new(MlgType::Array(Box::new(MlgType::String))),
+                Box::new(MlgType::Rune("ControlError".to_string())),
+            ),
+            ("Control", "adb_shell") => MlgType::Result(
+                Box::new(MlgType::String),
+                Box::new(MlgType::Rune("ControlError".to_string())),
+            ),
+            ("Control", _) => MlgType::Result(
+                Box::new(MlgType::Void),
+                Box::new(MlgType::Rune("ControlError".to_string())),
+            ),
+
+            ("Env", "get") => MlgType::Option(Box::new(MlgType::String)),
+            ("Env", "has") => MlgType::Bool,
+            ("Env", "keys") => MlgType::Array(Box::new(MlgType::String)),
+            ("Env", "set" | "remove") => MlgType::Void,
+            ("Iter", "range") => MlgType::Array(Box::new(MlgType::Int)),
+            ("Iter", _) => MlgType::Any,
+
             _ => MlgType::Any,
         }
     }
@@ -3635,6 +4583,22 @@ impl<'a> TypeChecker<'a> {
             (MlgType::Array(e1), MlgType::Array(a1)) => {
                 **e1 == MlgType::Any || **a1 == MlgType::Any || e1 == a1
             }
+            (MlgType::Tuple(e_items), MlgType::Tuple(a_items)) => {
+                e_items.len() == a_items.len()
+                    && e_items
+                        .iter()
+                        .zip(a_items.iter())
+                        .all(|(et, at)| *et == MlgType::Any || *at == MlgType::Any || et == at)
+            }
+            (MlgType::TraitObj(tname), actual_t) => {
+                let act_name = actual_t.display_name();
+                self.has_trait_impl(&act_name, tname)
+            }
+            (MlgType::FnType { params: ep, .. }, MlgType::FnType { params: ap, .. }) => {
+                ep.len() == ap.len()
+            }
+            (MlgType::FnType { .. }, MlgType::Closure | MlgType::FuncRef)
+            | (MlgType::Closure | MlgType::FuncRef, MlgType::FnType { .. }) => true,
             (MlgType::Map(ek, ev), MlgType::Map(ak, av))
             | (MlgType::SortedMap(ek, ev), MlgType::SortedMap(ak, av)) => {
                 (**ek == MlgType::Any || **ak == MlgType::Any || ek == ak)
@@ -3711,6 +4675,26 @@ pub fn eval_static_sizeof(name: &str, structs: &HashMap<String, StructDef>) -> u
         _ => MlgType::Int,
     };
     type_size_align(&ty).0
+}
+
+fn is_valid_interp_spec(spec: &str) -> bool {
+    if spec.is_empty() {
+        return true;
+    }
+    if let Some(rest) = spec.strip_prefix('.') {
+        return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    if let Some(rest) = spec.strip_prefix('0') {
+        return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+    }
+    if matches!(spec, "x" | "X" | "b" | "o" | "e" | "E") {
+        return true;
+    }
+    if spec.starts_with('<') || spec.starts_with('>') || spec.starts_with('^') {
+        let width_part = &spec[1..];
+        return !width_part.is_empty() && width_part.chars().all(|c| c.is_ascii_digit());
+    }
+    spec.chars().all(|c| c.is_ascii_digit())
 }
 
 #[cfg(test)]

@@ -1,10 +1,14 @@
 use crate::ast::*;
 use malgorath_stdlib::error::{ClearanceLevel, Diagnostic, ErrorKind, MlgResult, Span};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub const MLGB_MAGIC: &[u8; 8] = b"MLGBYTE3";
-pub const MLGB_FORMAT_VERSION: u32 = 3;
+pub const MLGB_FORMAT_VERSION: u32 = 4;
+
+fn default_compiler_version() -> String {
+    "3.4.0".to_string()
+}
 
 /// Вычисляет контрольную сумму CRC32 (IEEE 802.3) без внешних зависимостей.
 pub fn crc32_ieee(data: &[u8]) -> u32 {
@@ -25,6 +29,13 @@ pub struct CompiledBinding {
     pub version: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledUse {
+    pub path: Vec<String>,
+    pub alias: Option<String>,
+    pub glob: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ConstVal {
     Int(i64),
@@ -40,12 +51,20 @@ pub struct CompiledParam {
     pub mode: ParamMode,
     pub name: String,
     pub ty: String,
+    #[serde(default)]
+    pub default_code: Vec<Instruction>,
+    #[serde(default)]
+    pub is_variadic: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompiledField {
     pub visibility: Visibility,
     pub mutability: Mutability,
+    #[serde(default)]
+    pub is_static: bool,
+    #[serde(default)]
+    pub is_const: bool,
     pub name: String,
     pub ty: String,
     pub cost: Option<u64>,
@@ -72,10 +91,65 @@ pub struct CompiledRune {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledStructField {
+    pub visibility: Visibility,
+    pub mutability: Mutability,
+    pub name: String,
+    pub ty: String,
+    pub default_code: Vec<Instruction>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledStruct {
+    pub name: String,
+    pub c_layout: bool,
+    pub fields: Vec<CompiledStructField>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledEnumVariant {
+    pub name: String,
+    pub fields: Vec<(String, String)>,
+    pub discriminant: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledEnum {
+    pub name: String,
+    pub variants: Vec<CompiledEnumVariant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledConst {
+    pub name: String,
+    pub ty: String,
+    pub is_static: bool,
+    pub expr_code: Vec<Instruction>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledTrait {
+    pub name: String,
+    pub super_traits: Vec<String>,
+    pub consts: Vec<CompiledConst>,
+    pub default_methods: Vec<CompiledFunction>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompiledImpl {
+    pub trait_name: Option<String>,
+    pub target_type: String,
+    pub consts: Vec<CompiledConst>,
+    pub method_indices: Vec<(String, usize)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompiledFunction {
     pub name: String,
     pub owner_rune: Option<String>,
     pub visibility: Visibility,
+    #[serde(default)]
+    pub is_static: bool,
     pub clearance: Option<ClearanceLevel>,
     pub is_danger: bool,
     pub danger_clearance: Option<ClearanceLevel>,
@@ -99,7 +173,7 @@ pub struct Instruction {
     pub line: usize,
 }
 
-/// Набор инструкций стековой виртуальной машины Malgorath v3.0.
+/// Набор инструкций стековой виртуальной машины Malgorath v3.4.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum OpCode {
     LoadConst(usize),
@@ -110,6 +184,7 @@ pub enum OpCode {
     ExitScope,
     EnterArena(String),
     PurgeArena(String),
+    PushDefer(Vec<Instruction>),
     DeclareVar {
         name: String,
         ty: String,
@@ -118,14 +193,41 @@ pub enum OpCode {
         cost: u64,
         mem_tier: String,
     },
+    DestructureVar {
+        names: Vec<String>,
+        visibility: Visibility,
+        mutability: String,
+    },
     LoadVar(String),
     StoreVar(String),
     LoadSelf,
     BuildArray(usize),
+    BuildTuple(usize),
     BuildMap(usize),
+    BuildRange {
+        inclusive: bool,
+    },
     BuildRune {
         name: String,
         argc: usize,
+    },
+    BuildRuneNamed {
+        name: String,
+        arg_names: Vec<Option<String>>,
+    },
+    BuildStruct {
+        name: String,
+        field_names: Vec<String>,
+    },
+    FormatInterp {
+        literals: Vec<String>,
+        specs: Vec<Option<String>>,
+    },
+    MakeLambda {
+        fn_name: String,
+        fn_idx: usize,
+        is_move: bool,
+        captures: Vec<String>,
     },
     GetField(String),
     SetField(String),
@@ -155,9 +257,17 @@ pub enum OpCode {
         name: String,
         argc: usize,
     },
+    CallNamed {
+        name: String,
+        arg_names: Vec<Option<String>>,
+    },
     CallMethod {
         method: String,
         argc: usize,
+    },
+    CallMethodNamed {
+        method: String,
+        arg_names: Vec<Option<String>>,
     },
     CallPipeline {
         target: String,
@@ -167,29 +277,63 @@ pub enum OpCode {
     CheckNone,
     CheckOk,
     CheckErr,
+    CheckRange {
+        inclusive: bool,
+    },
+    CheckTuple(usize),
+    UnwrapTuple,
+    CheckStructPat {
+        name: String,
+        fields: Vec<String>,
+    },
+    CheckEnumVariant {
+        enum_name: Option<String>,
+        variant: String,
+        arity: usize,
+    },
+    UnwrapEnumFields(usize),
     UnwrapInner,
     Return,
     ReturnVoid,
     Halt,
 }
 
-/// Скомпилированный модуль байткода `MLGBYTE3` (не содержит AST).
+/// Скомпилированный модуль байткода `MLGBYTE3` (v3.4, не содержит AST).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BytecodeModule {
     pub format_version: u32,
+    #[serde(default = "default_compiler_version")]
+    pub compiler_version: String,
     pub lang_version: String,
     pub entry_name: String,
     pub bindings: Vec<CompiledBinding>,
+    #[serde(default)]
+    pub uses: Vec<CompiledUse>,
     pub clearance: ClearanceLevel,
     pub budget: u64,
     pub total_cost: u64,
+    #[serde(default)]
+    pub symbol_files: HashMap<String, String>,
     pub constants: Vec<ConstVal>,
+    #[serde(default)]
+    pub consts: Vec<CompiledConst>,
+    #[serde(default)]
+    pub enums: Vec<CompiledEnum>,
+    #[serde(default)]
+    pub structs: Vec<CompiledStruct>,
+    #[serde(default)]
+    pub traits: Vec<CompiledTrait>,
+    #[serde(default)]
+    pub impls: Vec<CompiledImpl>,
+    #[serde(default)]
+    pub namespaces: Vec<String>,
     pub runes: Vec<CompiledRune>,
     pub functions: Vec<CompiledFunction>,
     pub instructions: Vec<Instruction>,
 }
 
 struct LoopTarget {
+    label: Option<String>,
     break_jumps: Vec<usize>,
     continue_jumps: Vec<usize>,
     scope_depth_at_entry: usize,
@@ -198,6 +342,15 @@ struct LoopTarget {
 struct Compiler {
     constants: Vec<ConstVal>,
     temp_counter: usize,
+    consts: Vec<CompiledConst>,
+    enums: Vec<CompiledEnum>,
+    structs: Vec<CompiledStruct>,
+    traits: Vec<CompiledTrait>,
+    impls: Vec<CompiledImpl>,
+    namespaces: Vec<String>,
+    runes: Vec<CompiledRune>,
+    functions: Vec<CompiledFunction>,
+    top_stmts: Vec<Stmt>,
 }
 
 impl Compiler {
@@ -205,6 +358,15 @@ impl Compiler {
         Self {
             constants: Vec::new(),
             temp_counter: 0,
+            consts: Vec::new(),
+            enums: Vec::new(),
+            structs: Vec::new(),
+            traits: Vec::new(),
+            impls: Vec::new(),
+            namespaces: Vec::new(),
+            runes: Vec::new(),
+            functions: Vec::new(),
+            top_stmts: Vec::new(),
         }
     }
 
@@ -229,7 +391,95 @@ impl Compiler {
         });
     }
 
-    fn compile_seal(&mut self, s: &SealDef, owner: Option<&str>) -> CompiledFunction {
+    fn compile_params(&mut self, params: &[Param]) -> Vec<CompiledParam> {
+        params
+            .iter()
+            .map(|p| {
+                let mut default_code = Vec::new();
+                if let Some(ref def) = p.default_expr {
+                    self.compile_expr(def, &mut default_code);
+                }
+                CompiledParam {
+                    mode: p.mode,
+                    name: p.name.clone(),
+                    ty: p.ty.display_name(),
+                    default_code,
+                    is_variadic: p.is_variadic,
+                }
+            })
+            .collect()
+    }
+
+    fn compile_const_def(&mut self, c: &ConstDef, ns_prefix: Option<&str>) -> CompiledConst {
+        let mut expr_code = Vec::new();
+        self.compile_expr(&c.expr, &mut expr_code);
+        let full_name = match ns_prefix {
+            Some(ns) => format!("{}::{}", ns, c.name),
+            None => c.name.clone(),
+        };
+        CompiledConst {
+            name: full_name,
+            ty: c.ty.display_name(),
+            is_static: c.is_static,
+            expr_code,
+        }
+    }
+
+    fn compile_enum_def(&mut self, e: &EnumDef, ns_prefix: Option<&str>) -> CompiledEnum {
+        let full_name = match ns_prefix {
+            Some(ns) => format!("{}::{}", ns, e.name),
+            None => e.name.clone(),
+        };
+        CompiledEnum {
+            name: full_name,
+            variants: e
+                .variants
+                .iter()
+                .map(|v| CompiledEnumVariant {
+                    name: v.name.clone(),
+                    fields: v
+                        .fields
+                        .iter()
+                        .map(|(fnm, fty)| (fnm.clone(), fty.display_name()))
+                        .collect(),
+                    discriminant: v.discriminant,
+                })
+                .collect(),
+        }
+    }
+
+    fn compile_struct_def(&mut self, s: &StructDef, ns_prefix: Option<&str>) -> CompiledStruct {
+        let full_name = match ns_prefix {
+            Some(ns) => format!("{}::{}", ns, s.name),
+            None => s.name.clone(),
+        };
+        let mut fields = Vec::with_capacity(s.fields.len());
+        for f in &s.fields {
+            let mut default_code = Vec::new();
+            if let Some(ref def) = f.default_expr {
+                self.compile_expr(def, &mut default_code);
+            }
+            fields.push(CompiledStructField {
+                visibility: f.visibility,
+                mutability: f.mutability,
+                name: f.name.clone(),
+                ty: f.ty.display_name(),
+                default_code,
+            });
+        }
+        CompiledStruct {
+            name: full_name,
+            c_layout: s.c_layout,
+            fields,
+        }
+    }
+
+    fn compile_seal(
+        &mut self,
+        s: &SealDef,
+        owner: Option<&str>,
+        override_name: Option<&str>,
+    ) -> CompiledFunction {
         let mut code = Vec::new();
         let mut loop_stack = Vec::new();
         let mut scope_depth = 0usize;
@@ -237,29 +487,22 @@ impl Compiler {
         Self::emit(&mut code, OpCode::ReturnVoid, s.span.line);
 
         CompiledFunction {
-            name: s.name.clone(),
+            name: override_name.unwrap_or(&s.name).to_string(),
             owner_rune: owner.map(|x| x.to_string()),
             visibility: s.visibility,
+            is_static: s.is_static,
             clearance: s.clearance,
             is_danger: s.is_danger,
             danger_clearance: s.danger_clearance,
             purity: s.purity,
             max_depth: s.max_depth,
-            params: s
-                .params
-                .iter()
-                .map(|p| CompiledParam {
-                    mode: p.mode,
-                    name: p.name.clone(),
-                    ty: p.ty.display_name(),
-                })
-                .collect(),
+            params: self.compile_params(&s.params),
             return_type: s.return_type.display_name(),
             code,
         }
     }
 
-    fn compile_rune(&mut self, r: &RuneDef) -> CompiledRune {
+    fn compile_rune(&mut self, r: &RuneDef, ns_prefix: Option<&str>) -> CompiledRune {
         let mut parent_arg_codes = Vec::new();
         for pe in r.parent_arg_codes_src() {
             let mut c = Vec::new();
@@ -276,6 +519,8 @@ impl Compiler {
             fields.push(CompiledField {
                 visibility: f.visibility,
                 mutability: f.mutability,
+                is_static: f.is_static,
+                is_const: f.is_const,
                 name: f.name.clone(),
                 ty: f.ty.display_name(),
                 cost: f.cost,
@@ -295,27 +540,175 @@ impl Compiler {
             });
         }
 
+        let full_name = match ns_prefix {
+            Some(ns) => format!("{}::{}", ns, r.name),
+            None => r.name.clone(),
+        };
+
         let mut methods = Vec::new();
         for m in &r.methods {
-            methods.push(self.compile_seal(m, Some(&r.name)));
+            methods.push(self.compile_seal(m, Some(&full_name), None));
         }
 
         CompiledRune {
-            name: r.name.clone(),
-            constructor_params: r
-                .constructor_params
-                .iter()
-                .map(|p| CompiledParam {
-                    mode: p.mode,
-                    name: p.name.clone(),
-                    ty: p.ty.display_name(),
-                })
-                .collect(),
+            name: full_name,
+            constructor_params: self.compile_params(&r.constructor_params),
             parent: r.parent.clone(),
             parent_arg_codes,
             fields,
             invariants,
             methods,
+        }
+    }
+
+    fn compile_trait(&mut self, t: &TraitDef, ns_prefix: Option<&str>) -> CompiledTrait {
+        let full_name = match ns_prefix {
+            Some(ns) => format!("{}::{}", ns, t.name),
+            None => t.name.clone(),
+        };
+        let mut consts = Vec::new();
+        for c in &t.consts {
+            let mut expr_code = Vec::new();
+            if let Some(ref def) = c.default_expr {
+                self.compile_expr(def, &mut expr_code);
+            }
+            consts.push(CompiledConst {
+                name: c.name.clone(),
+                ty: c.ty.display_name(),
+                is_static: true,
+                expr_code,
+            });
+        }
+
+        let mut default_methods = Vec::new();
+        for m in &t.methods {
+            if let Some(ref body) = m.default_body {
+                let mut code = Vec::new();
+                let mut loop_stack = Vec::new();
+                let mut scope_depth = 0usize;
+                self.compile_stmts(body, &mut code, &mut loop_stack, &mut scope_depth);
+                Self::emit(&mut code, OpCode::ReturnVoid, m.span.line);
+                default_methods.push(CompiledFunction {
+                    name: m.name.clone(),
+                    owner_rune: Some(full_name.clone()),
+                    visibility: Visibility::Open,
+                    is_static: m.is_static,
+                    clearance: None,
+                    is_danger: false,
+                    danger_clearance: None,
+                    purity: m.purity,
+                    max_depth: m.max_depth,
+                    params: self.compile_params(&m.params),
+                    return_type: m.return_type.display_name(),
+                    code,
+                });
+            }
+        }
+
+        CompiledTrait {
+            name: full_name,
+            super_traits: t.super_traits.clone(),
+            consts,
+            default_methods,
+        }
+    }
+
+    fn compile_impl(&mut self, imp: &ImplDef) {
+        let mut consts = Vec::new();
+        for c in &imp.consts {
+            consts.push(self.compile_const_def(c, Some(&imp.target_type)));
+        }
+
+        let mut method_indices = Vec::new();
+        for m in &imp.methods {
+            let qualified = match &imp.trait_name {
+                Some(tr) => format!("{}::{}::{}", tr, imp.target_type, m.name),
+                None => format!("{}::{}", imp.target_type, m.name),
+            };
+            let mut compiled = self.compile_seal(m, Some(&imp.target_type), Some(&m.name));
+            let fn_idx = self.functions.len();
+            self.functions.push(compiled.clone());
+            method_indices.push((m.name.clone(), fn_idx));
+
+            // Регистрируем квалифицированный псевдоним для вызова Type::method / Trait::Type::method
+            compiled.name = qualified;
+            compiled.owner_rune = None;
+            self.functions.push(compiled);
+        }
+
+        // Добавляем реализации по умолчанию из trait, если они не переопределены в impl
+        if let Some(ref tr_name) = imp.trait_name {
+            if let Some(tr) = self.traits.iter().find(|t| &t.name == tr_name).cloned() {
+                for dm in tr.default_methods {
+                    if !method_indices.iter().any(|(n, _)| n == &dm.name) {
+                        let mut instantiated = dm.clone();
+                        instantiated.owner_rune = Some(imp.target_type.clone());
+                        let fn_idx = self.functions.len();
+                        self.functions.push(instantiated.clone());
+                        method_indices.push((dm.name.clone(), fn_idx));
+
+                        instantiated.name = format!("{}::{}::{}", tr_name, imp.target_type, dm.name);
+                        instantiated.owner_rune = None;
+                        self.functions.push(instantiated);
+                    }
+                }
+            }
+        }
+
+        self.impls.push(CompiledImpl {
+            trait_name: imp.trait_name.clone(),
+            target_type: imp.target_type.clone(),
+            consts,
+            method_indices,
+        });
+    }
+
+    fn compile_top_item(&mut self, item: &TopLevelItem, ns_prefix: Option<&str>) {
+        match item {
+            TopLevelItem::Include(_) | TopLevelItem::Use(_) | TopLevelItem::TypeAlias(_) => {}
+            TopLevelItem::Namespace(ns) => {
+                let full_ns = match ns_prefix {
+                    Some(p) => format!("{}::{}", p, ns.name),
+                    None => ns.name.clone(),
+                };
+                if !self.namespaces.contains(&full_ns) {
+                    self.namespaces.push(full_ns.clone());
+                }
+                for sub in &ns.items {
+                    self.compile_top_item(sub, Some(&full_ns));
+                }
+            }
+            TopLevelItem::Trait(t) => {
+                let ct = self.compile_trait(t, ns_prefix);
+                self.traits.push(ct);
+            }
+            TopLevelItem::Impl(imp) => {
+                self.compile_impl(imp);
+            }
+            TopLevelItem::Enum(e) => {
+                let ce = self.compile_enum_def(e, ns_prefix);
+                self.enums.push(ce);
+            }
+            TopLevelItem::Struct(s) => {
+                let cs = self.compile_struct_def(s, ns_prefix);
+                self.structs.push(cs);
+            }
+            TopLevelItem::Const(c) => {
+                let cc = self.compile_const_def(c, ns_prefix);
+                self.consts.push(cc);
+            }
+            TopLevelItem::Rune(r) => {
+                let cr = self.compile_rune(r, ns_prefix);
+                self.runes.push(cr);
+            }
+            TopLevelItem::Seal(s) => {
+                let full_name = ns_prefix.map(|ns| format!("{}::{}", ns, s.name));
+                let cf = self.compile_seal(s, None, full_name.as_deref());
+                self.functions.push(cf);
+            }
+            TopLevelItem::Stmt(st) => {
+                self.top_stmts.push(st.clone());
+            }
         }
     }
 
@@ -328,6 +721,289 @@ impl Compiler {
     ) {
         for st in stmts {
             self.compile_stmt(st, out, loops, scope_depth);
+        }
+    }
+
+    fn compile_pattern_match(
+        &mut self,
+        scr_var: &str,
+        pattern: &MatchPattern,
+        out: &mut Vec<Instruction>,
+        bound_vars: &mut Vec<String>,
+        fail_jumps: &mut Vec<usize>,
+        line: usize,
+    ) {
+        match pattern {
+            MatchPattern::Wildcard => {}
+            MatchPattern::IdentBind(var) => {
+                if var != "_" {
+                    Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                    Self::emit(
+                        out,
+                        OpCode::DeclareVar {
+                            name: var.clone(),
+                            ty: "any".to_string(),
+                            visibility: Visibility::Locked,
+                            mutability: "imm".to_string(),
+                            cost: 1,
+                            mem_tier: "stack".to_string(),
+                        },
+                        line,
+                    );
+                    bound_vars.push(var.clone());
+                }
+            }
+            MatchPattern::Literal(lit_expr) => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                self.compile_expr(lit_expr, out);
+                Self::emit(out, OpCode::Binary(BinOp::Eq), line);
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+            }
+            MatchPattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                self.compile_expr(start, out);
+                self.compile_expr(end, out);
+                Self::emit(
+                    out,
+                    OpCode::CheckRange {
+                        inclusive: *inclusive,
+                    },
+                    line,
+                );
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+            }
+            MatchPattern::Or(pats) => {
+                let mut success_jmps = Vec::new();
+                for sub in pats {
+                    let mut sub_fails = Vec::new();
+                    self.compile_pattern_match(
+                        scr_var,
+                        sub,
+                        out,
+                        bound_vars,
+                        &mut sub_fails,
+                        line,
+                    );
+                    let sj = out.len();
+                    Self::emit(out, OpCode::Jump(0), line);
+                    success_jmps.push(sj);
+                    let next_sub = out.len();
+                    for sf in sub_fails {
+                        out[sf].op = OpCode::JumpIfFalse(next_sub);
+                    }
+                }
+                let final_fail = out.len();
+                let c_false = self.add_const(ConstVal::Bool(false));
+                Self::emit(out, OpCode::LoadConst(c_false), line);
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+                let matched = out.len();
+                for sj in success_jmps {
+                    out[sj].op = OpCode::Jump(matched);
+                }
+                let _ = final_fail;
+            }
+            MatchPattern::Tuple(pats) => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(out, OpCode::CheckTuple(pats.len()), line);
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+
+                let elem_temps: Vec<String> = (0..pats.len())
+                    .map(|_| self.fresh_temp("tup_el"))
+                    .collect();
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(out, OpCode::UnwrapTuple, line);
+                for temp_name in &elem_temps {
+                    Self::emit(
+                        out,
+                        OpCode::DeclareVar {
+                            name: temp_name.clone(),
+                            ty: "any".to_string(),
+                            visibility: Visibility::Locked,
+                            mutability: "imm".to_string(),
+                            cost: 1,
+                            mem_tier: "stack".to_string(),
+                        },
+                        line,
+                    );
+                }
+                for (temp_name, sub_pat) in elem_temps.iter().zip(pats.iter()) {
+                    self.compile_pattern_match(
+                        temp_name,
+                        sub_pat,
+                        out,
+                        bound_vars,
+                        fail_jumps,
+                        line,
+                    );
+                }
+            }
+            MatchPattern::StructPat { name, fields, .. } => {
+                let field_names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(
+                    out,
+                    OpCode::CheckStructPat {
+                        name: name.clone(),
+                        fields: field_names,
+                    },
+                    line,
+                );
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+
+                for (fname, sub_pat) in fields {
+                    let ftmp = self.fresh_temp("st_fld");
+                    Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                    Self::emit(out, OpCode::GetField(fname.clone()), line);
+                    Self::emit(
+                        out,
+                        OpCode::DeclareVar {
+                            name: ftmp.clone(),
+                            ty: "any".to_string(),
+                            visibility: Visibility::Locked,
+                            mutability: "imm".to_string(),
+                            cost: 1,
+                            mem_tier: "stack".to_string(),
+                        },
+                        line,
+                    );
+                    self.compile_pattern_match(&ftmp, sub_pat, out, bound_vars, fail_jumps, line);
+                }
+            }
+            MatchPattern::NonePat => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(out, OpCode::CheckNone, line);
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+            }
+            MatchPattern::SomeBind(v) => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(out, OpCode::CheckSome, line);
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+                if v != "_" {
+                    Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                    Self::emit(out, OpCode::UnwrapInner, line);
+                    Self::emit(
+                        out,
+                        OpCode::DeclareVar {
+                            name: v.clone(),
+                            ty: "any".to_string(),
+                            visibility: Visibility::Locked,
+                            mutability: "imm".to_string(),
+                            cost: 1,
+                            mem_tier: "stack".to_string(),
+                        },
+                        line,
+                    );
+                    bound_vars.push(v.clone());
+                }
+            }
+            MatchPattern::OkBind(v) => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(out, OpCode::CheckOk, line);
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+                if v != "_" {
+                    Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                    Self::emit(out, OpCode::UnwrapInner, line);
+                    Self::emit(
+                        out,
+                        OpCode::DeclareVar {
+                            name: v.clone(),
+                            ty: "any".to_string(),
+                            visibility: Visibility::Locked,
+                            mutability: "imm".to_string(),
+                            cost: 1,
+                            mem_tier: "stack".to_string(),
+                        },
+                        line,
+                    );
+                    bound_vars.push(v.clone());
+                }
+            }
+            MatchPattern::ErrBind(v) => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(out, OpCode::CheckErr, line);
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+                if v != "_" {
+                    Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                    Self::emit(out, OpCode::UnwrapInner, line);
+                    Self::emit(
+                        out,
+                        OpCode::DeclareVar {
+                            name: v.clone(),
+                            ty: "any".to_string(),
+                            visibility: Visibility::Locked,
+                            mutability: "imm".to_string(),
+                            cost: 1,
+                            mem_tier: "stack".to_string(),
+                        },
+                        line,
+                    );
+                    bound_vars.push(v.clone());
+                }
+            }
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                bindings,
+            } => {
+                Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                Self::emit(
+                    out,
+                    OpCode::CheckEnumVariant {
+                        enum_name: enum_name.clone(),
+                        variant: variant.clone(),
+                        arity: bindings.len(),
+                    },
+                    line,
+                );
+                let jf = out.len();
+                Self::emit(out, OpCode::JumpIfFalse(0), line);
+                fail_jumps.push(jf);
+                if !bindings.is_empty() {
+                    Self::emit(out, OpCode::LoadVar(scr_var.to_string()), line);
+                    Self::emit(out, OpCode::UnwrapEnumFields(bindings.len()), line);
+                    for b in bindings {
+                        if b == "_" {
+                            Self::emit(out, OpCode::Pop, line);
+                        } else {
+                            Self::emit(
+                                out,
+                                OpCode::DeclareVar {
+                                    name: b.clone(),
+                                    ty: "any".to_string(),
+                                    visibility: Visibility::Locked,
+                                    mutability: "imm".to_string(),
+                                    cost: 1,
+                                    mem_tier: "stack".to_string(),
+                                },
+                                line,
+                            );
+                            bound_vars.push(b.clone());
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -363,6 +1039,49 @@ impl Compiler {
                     span.line,
                 );
             }
+            Stmt::DestructureDecl {
+                visibility,
+                mutability,
+                names,
+                expr,
+                span,
+                ..
+            } => {
+                self.compile_expr(expr, out);
+                Self::emit(
+                    out,
+                    OpCode::DestructureVar {
+                        names: names.clone(),
+                        visibility: *visibility,
+                        mutability: mutability.as_str().to_string(),
+                    },
+                    span.line,
+                );
+            }
+            Stmt::ConstDecl(c) => {
+                self.compile_expr(&c.expr, out);
+                Self::emit(
+                    out,
+                    OpCode::DeclareVar {
+                        name: c.name.clone(),
+                        ty: c.ty.display_name(),
+                        visibility: c.visibility,
+                        mutability: "imm".to_string(),
+                        cost: 1,
+                        mem_tier: "stack".to_string(),
+                    },
+                    c.span.line,
+                );
+            }
+            Stmt::EnumDecl(e) => {
+                let ce = self.compile_enum_def(e, None);
+                self.enums.push(ce);
+            }
+            Stmt::StructDecl(s) => {
+                let cs = self.compile_struct_def(s, None);
+                self.structs.push(cs);
+            }
+            Stmt::TypeAliasDecl(_) => {}
             Stmt::Assign { target, expr, span } => match target {
                 AssignTarget::Var(name) => {
                     self.compile_expr(expr, out);
@@ -437,104 +1156,39 @@ impl Compiler {
 
                 let mut end_jumps = Vec::new();
                 for arm in arms {
-                    let next_arm_jf = match &arm.pattern {
-                        MatchPattern::Wildcard => None,
-                        MatchPattern::IdentBind(var) => {
-                            Self::emit(out, OpCode::LoadVar(scr_var.clone()), arm.span.line);
-                            Self::emit(out, OpCode::EnterScope, arm.span.line);
-                            *scope_depth += 1;
-                            Self::emit(
-                                out,
-                                OpCode::DeclareVar {
-                                    name: var.clone(),
-                                    ty: "any".to_string(),
-                                    visibility: Visibility::Locked,
-                                    mutability: "imm".to_string(),
-                                    cost: 1,
-                                    mem_tier: "stack".to_string(),
-                                },
-                                arm.span.line,
-                            );
-                            self.compile_stmts(&arm.body, out, loops, scope_depth);
-                            *scope_depth -= 1;
-                            Self::emit(out, OpCode::ExitScope, arm.span.line);
-                            let je = out.len();
-                            Self::emit(out, OpCode::Jump(0), arm.span.line);
-                            end_jumps.push(je);
-                            continue;
-                        }
-                        MatchPattern::Literal(lit_expr) => {
-                            Self::emit(out, OpCode::LoadVar(scr_var.clone()), arm.span.line);
-                            self.compile_expr(lit_expr, out);
-                            Self::emit(out, OpCode::Binary(BinOp::Eq), arm.span.line);
-                            let jf = out.len();
-                            Self::emit(out, OpCode::JumpIfFalse(0), arm.span.line);
-                            Some(jf)
-                        }
-                        MatchPattern::NonePat => {
-                            Self::emit(out, OpCode::LoadVar(scr_var.clone()), arm.span.line);
-                            Self::emit(out, OpCode::CheckNone, arm.span.line);
-                            let jf = out.len();
-                            Self::emit(out, OpCode::JumpIfFalse(0), arm.span.line);
-                            Some(jf)
-                        }
-                        MatchPattern::SomeBind(_) => {
-                            Self::emit(out, OpCode::LoadVar(scr_var.clone()), arm.span.line);
-                            Self::emit(out, OpCode::CheckSome, arm.span.line);
-                            let jf = out.len();
-                            Self::emit(out, OpCode::JumpIfFalse(0), arm.span.line);
-                            Some(jf)
-                        }
-                        MatchPattern::OkBind(_) => {
-                            Self::emit(out, OpCode::LoadVar(scr_var.clone()), arm.span.line);
-                            Self::emit(out, OpCode::CheckOk, arm.span.line);
-                            let jf = out.len();
-                            Self::emit(out, OpCode::JumpIfFalse(0), arm.span.line);
-                            Some(jf)
-                        }
-                        MatchPattern::ErrBind(_) => {
-                            Self::emit(out, OpCode::LoadVar(scr_var.clone()), arm.span.line);
-                            Self::emit(out, OpCode::CheckErr, arm.span.line);
-                            let jf = out.len();
-                            Self::emit(out, OpCode::JumpIfFalse(0), arm.span.line);
-                            Some(jf)
-                        }
-                    };
-
                     Self::emit(out, OpCode::EnterScope, arm.span.line);
                     *scope_depth += 1;
-                    match &arm.pattern {
-                        MatchPattern::SomeBind(v)
-                        | MatchPattern::OkBind(v)
-                        | MatchPattern::ErrBind(v) => {
-                            Self::emit(out, OpCode::LoadVar(scr_var.clone()), arm.span.line);
-                            Self::emit(out, OpCode::UnwrapInner, arm.span.line);
-                            Self::emit(
-                                out,
-                                OpCode::DeclareVar {
-                                    name: v.clone(),
-                                    ty: "any".to_string(),
-                                    visibility: Visibility::Locked,
-                                    mutability: "imm".to_string(),
-                                    cost: 1,
-                                    mem_tier: "stack".to_string(),
-                                },
-                                arm.span.line,
-                            );
-                        }
-                        _ => {}
+
+                    let mut fail_jumps = Vec::new();
+                    let mut bound_vars = Vec::new();
+                    self.compile_pattern_match(
+                        &scr_var,
+                        &arm.pattern,
+                        out,
+                        &mut bound_vars,
+                        &mut fail_jumps,
+                        arm.span.line,
+                    );
+
+                    if let Some(ref guard_expr) = arm.guard {
+                        self.compile_expr(guard_expr, out);
+                        let jf = out.len();
+                        Self::emit(out, OpCode::JumpIfFalse(0), arm.span.line);
+                        fail_jumps.push(jf);
                     }
+
                     self.compile_stmts(&arm.body, out, loops, scope_depth);
                     *scope_depth -= 1;
                     Self::emit(out, OpCode::ExitScope, arm.span.line);
-
                     let je = out.len();
                     Self::emit(out, OpCode::Jump(0), arm.span.line);
                     end_jumps.push(je);
 
-                    if let Some(jf) = next_arm_jf {
-                        out[jf].op = OpCode::JumpIfFalse(out.len());
+                    let fail_target = out.len();
+                    for jf in fail_jumps {
+                        out[jf].op = OpCode::JumpIfFalse(fail_target);
                     }
+                    Self::emit(out, OpCode::ExitScope, arm.span.line);
                 }
 
                 let after_match = out.len();
@@ -544,7 +1198,12 @@ impl Compiler {
                 *scope_depth -= 1;
                 Self::emit(out, OpCode::ExitScope, span.line);
             }
-            Stmt::Loopforge { kind, body, span } => {
+            Stmt::Loopforge {
+                label,
+                kind,
+                body,
+                span,
+            } => {
                 Self::emit(out, OpCode::EnterScope, span.line);
                 *scope_depth += 1;
                 let entry_depth = *scope_depth;
@@ -579,6 +1238,7 @@ impl Compiler {
                         Self::emit(out, OpCode::JumpIfFalse(0), span.line);
 
                         loops.push(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
@@ -586,6 +1246,7 @@ impl Compiler {
                         self.compile_stmts(body, out, loops, scope_depth);
                         let step_ip = out.len();
                         let lt = loops.pop().unwrap_or(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
@@ -611,12 +1272,14 @@ impl Compiler {
                         Self::emit(out, OpCode::JumpIfFalse(0), span.line);
 
                         loops.push(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
                         });
                         self.compile_stmts(body, out, loops, scope_depth);
                         let lt = loops.pop().unwrap_or(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
@@ -632,13 +1295,25 @@ impl Compiler {
                             out[bj].op = OpCode::Jump(loop_end);
                         }
                     }
-                    LoopKind::Each { var_name, iterable } => {
+                    LoopKind::Each {
+                        var_name,
+                        extra_vars,
+                        iterable,
+                    } => {
                         let src_var = self.fresh_temp("each_src");
                         let idx_var = self.fresh_temp("each_idx");
                         let c0 = self.add_const(ConstVal::Int(0));
                         let c1 = self.add_const(ConstVal::Int(1));
 
                         self.compile_expr(iterable, out);
+                        Self::emit(
+                            out,
+                            OpCode::CallMethod {
+                                method: "__to_iter_array".to_string(),
+                                argc: 0,
+                            },
+                            span.line,
+                        );
                         Self::emit(
                             out,
                             OpCode::DeclareVar {
@@ -686,20 +1361,35 @@ impl Compiler {
                         Self::emit(out, OpCode::LoadVar(src_var.clone()), span.line);
                         Self::emit(out, OpCode::LoadVar(idx_var.clone()), span.line);
                         Self::emit(out, OpCode::GetIndex, span.line);
-                        Self::emit(
-                            out,
-                            OpCode::DeclareVar {
-                                name: var_name.clone(),
-                                ty: "any".to_string(),
-                                visibility: Visibility::Open,
-                                mutability: "imm".to_string(),
-                                cost: 1,
-                                mem_tier: "stack".to_string(),
-                            },
-                            span.line,
-                        );
+                        if extra_vars.is_empty() {
+                            Self::emit(
+                                out,
+                                OpCode::DeclareVar {
+                                    name: var_name.clone(),
+                                    ty: "any".to_string(),
+                                    visibility: Visibility::Open,
+                                    mutability: "imm".to_string(),
+                                    cost: 1,
+                                    mem_tier: "stack".to_string(),
+                                },
+                                span.line,
+                            );
+                        } else {
+                            let mut names = vec![var_name.clone()];
+                            names.extend(extra_vars.clone());
+                            Self::emit(
+                                out,
+                                OpCode::DestructureVar {
+                                    names,
+                                    visibility: Visibility::Open,
+                                    mutability: "imm".to_string(),
+                                },
+                                span.line,
+                            );
+                        }
 
                         loops.push(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
@@ -710,6 +1400,7 @@ impl Compiler {
 
                         let step_ip = out.len();
                         let lt = loops.pop().unwrap_or(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
@@ -733,12 +1424,14 @@ impl Compiler {
                         let loop_start = out.len();
                         Self::emit(out, OpCode::LoopStepCheck, span.line);
                         loops.push(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
                         });
                         self.compile_stmts(body, out, loops, scope_depth);
                         let lt = loops.pop().unwrap_or(LoopTarget {
+                            label: label.clone(),
                             break_jumps: Vec::new(),
                             continue_jumps: Vec::new(),
                             scope_depth_at_entry: entry_depth,
@@ -770,26 +1463,10 @@ impl Compiler {
                 try_body,
                 faults,
                 finally_body,
+                span,
                 ..
             } => {
-                let try_span = try_body
-                    .first()
-                    .map(|s| match s {
-                        Stmt::VarDecl { span, .. }
-                        | Stmt::Assign { span, .. }
-                        | Stmt::ExprStmt { span, .. }
-                        | Stmt::Branch { span, .. }
-                        | Stmt::Match { span, .. }
-                        | Stmt::Loopforge { span, .. }
-                        | Stmt::ArenaForge { span, .. }
-                        | Stmt::ForgeTry { span, .. }
-                        | Stmt::SealReturn { span, .. }
-                        | Stmt::BreakForge { span }
-                        | Stmt::ContinueForge { span }
-                        | Stmt::RaiseFault { span, .. }
-                        | Stmt::Prove { span, .. } => *span,
-                    })
-                    .unwrap_or_else(Span::unknown);
+                let try_span = try_body.first().map(|s| s.span()).unwrap_or(*span);
                 let push_try_idx = out.len();
                 Self::emit(
                     out,
@@ -851,6 +1528,20 @@ impl Compiler {
                     after_ip,
                 };
             }
+            Stmt::Defer { body, span } => {
+                let mut defer_code = Vec::new();
+                let mut d_loops = Vec::new();
+                let mut d_depth = 0usize;
+                self.compile_stmts(body, &mut defer_code, &mut d_loops, &mut d_depth);
+                Self::emit(out, OpCode::PushDefer(defer_code), span.line);
+            }
+            Stmt::Unsafe { body, span } => {
+                Self::emit(out, OpCode::EnterScope, span.line);
+                *scope_depth += 1;
+                self.compile_stmts(body, out, loops, scope_depth);
+                *scope_depth -= 1;
+                Self::emit(out, OpCode::ExitScope, span.line);
+            }
             Stmt::SealReturn { expr, span } => {
                 if let Some(e) = expr {
                     self.compile_expr(e, out);
@@ -859,32 +1550,40 @@ impl Compiler {
                     Self::emit(out, OpCode::ReturnVoid, span.line);
                 }
             }
-            Stmt::BreakForge { span } => {
-                let target_depth = loops
-                    .last()
-                    .map(|l| l.scope_depth_at_entry)
-                    .unwrap_or(*scope_depth);
-                for _ in target_depth..*scope_depth {
-                    Self::emit(out, OpCode::ExitScope, span.line);
-                }
-                let j = out.len();
-                Self::emit(out, OpCode::Jump(0), span.line);
-                if let Some(top) = loops.last_mut() {
-                    top.break_jumps.push(j);
+            Stmt::BreakForge { label, span } => {
+                let target_idx = if let Some(lbl) = label {
+                    loops
+                        .iter()
+                        .rposition(|l| l.label.as_deref() == Some(lbl.as_str()))
+                } else {
+                    loops.len().checked_sub(1)
+                };
+                if let Some(idx) = target_idx {
+                    let target_depth = loops[idx].scope_depth_at_entry;
+                    for _ in target_depth..*scope_depth {
+                        Self::emit(out, OpCode::ExitScope, span.line);
+                    }
+                    let j = out.len();
+                    Self::emit(out, OpCode::Jump(0), span.line);
+                    loops[idx].break_jumps.push(j);
                 }
             }
-            Stmt::ContinueForge { span } => {
-                let target_depth = loops
-                    .last()
-                    .map(|l| l.scope_depth_at_entry)
-                    .unwrap_or(*scope_depth);
-                for _ in target_depth..*scope_depth {
-                    Self::emit(out, OpCode::ExitScope, span.line);
-                }
-                let j = out.len();
-                Self::emit(out, OpCode::Jump(0), span.line);
-                if let Some(top) = loops.last_mut() {
-                    top.continue_jumps.push(j);
+            Stmt::ContinueForge { label, span } => {
+                let target_idx = if let Some(lbl) = label {
+                    loops
+                        .iter()
+                        .rposition(|l| l.label.as_deref() == Some(lbl.as_str()))
+                } else {
+                    loops.len().checked_sub(1)
+                };
+                if let Some(idx) = target_idx {
+                    let target_depth = loops[idx].scope_depth_at_entry;
+                    for _ in target_depth..*scope_depth {
+                        Self::emit(out, OpCode::ExitScope, span.line);
+                    }
+                    let j = out.len();
+                    Self::emit(out, OpCode::Jump(0), span.line);
+                    loops[idx].continue_jumps.push(j);
                 }
             }
             Stmt::RaiseFault {
@@ -904,6 +1603,24 @@ impl Compiler {
                 Self::emit(out, OpCode::Prove(message.clone()), span.line);
             }
         }
+    }
+
+    fn compile_args_list(&mut self, args: &[Expr], out: &mut Vec<Instruction>) -> (bool, Vec<Option<String>>) {
+        let has_named = args.iter().any(|a| matches!(a, Expr::NamedArg { .. }));
+        let mut arg_names = Vec::with_capacity(args.len());
+        for a in args {
+            match a {
+                Expr::NamedArg { name, value, .. } => {
+                    arg_names.push(Some(name.clone()));
+                    self.compile_expr(value, out);
+                }
+                other => {
+                    arg_names.push(None);
+                    self.compile_expr(other, out);
+                }
+            }
+        }
+        (has_named, arg_names)
     }
 
     fn compile_expr(&mut self, expr: &Expr, out: &mut Vec<Instruction>) {
@@ -928,6 +1645,27 @@ impl Compiler {
                 let idx = self.add_const(ConstVal::String(s.clone()));
                 Self::emit(out, OpCode::LoadConst(idx), sp.line);
             }
+            Expr::InterpString { parts, span } => {
+                let mut literals = Vec::new();
+                let mut specs = Vec::new();
+                let mut cur_lit = String::new();
+                for part in parts {
+                    match part {
+                        InterpPart::Literal(s) => cur_lit.push_str(s),
+                        InterpPart::Expr {
+                            expr: sub,
+                            format_spec,
+                            ..
+                        } => {
+                            literals.push(std::mem::take(&mut cur_lit));
+                            self.compile_expr(sub, out);
+                            specs.push(format_spec.clone());
+                        }
+                    }
+                }
+                literals.push(cur_lit);
+                Self::emit(out, OpCode::FormatInterp { literals, specs }, span.line);
+            }
             Expr::Ident(n, sp) => {
                 Self::emit(out, OpCode::LoadVar(n.clone()), sp.line);
             }
@@ -940,12 +1678,117 @@ impl Compiler {
                 }
                 Self::emit(out, OpCode::BuildArray(items.len()), sp.line);
             }
+            Expr::TupleLit(items, sp) => {
+                for it in items {
+                    self.compile_expr(it, out);
+                }
+                Self::emit(out, OpCode::BuildTuple(items.len()), sp.line);
+            }
             Expr::MapLit(entries, sp) => {
                 for (k, v) in entries {
                     self.compile_expr(k, out);
                     self.compile_expr(v, out);
                 }
                 Self::emit(out, OpCode::BuildMap(entries.len()), sp.line);
+            }
+            Expr::StructLit {
+                type_name,
+                fields,
+                span,
+            } => {
+                let mut field_names = Vec::with_capacity(fields.len());
+                for (fname, fval) in fields {
+                    field_names.push(fname.clone());
+                    self.compile_expr(fval, out);
+                }
+                Self::emit(
+                    out,
+                    OpCode::BuildStruct {
+                        name: type_name.clone(),
+                        field_names,
+                    },
+                    span.line,
+                );
+            }
+            Expr::NamedArg { value, .. } => {
+                self.compile_expr(value, out);
+            }
+            Expr::RangeExpr {
+                start,
+                end,
+                inclusive,
+                span,
+            } => {
+                self.compile_expr(start, out);
+                self.compile_expr(end, out);
+                Self::emit(
+                    out,
+                    OpCode::BuildRange {
+                        inclusive: *inclusive,
+                    },
+                    span.line,
+                );
+            }
+            Expr::Lambda {
+                is_move,
+                params,
+                return_type,
+                body,
+                expr_body,
+                span,
+            } => {
+                let fn_name = self.fresh_temp("lambda");
+                let mut lcode = Vec::new();
+                let mut lloops = Vec::new();
+                let mut ldepth = 0usize;
+                if let Some(eb) = expr_body {
+                    self.compile_expr(eb, &mut lcode);
+                    Self::emit(&mut lcode, OpCode::Return, span.line);
+                } else {
+                    self.compile_stmts(body, &mut lcode, &mut lloops, &mut ldepth);
+                    Self::emit(&mut lcode, OpCode::ReturnVoid, span.line);
+                }
+
+                let mut bound: BTreeSet<String> = params.iter().map(|p| p.name.clone()).collect();
+                let mut used = BTreeSet::new();
+                if let Some(eb) = expr_body {
+                    collect_idents_expr(eb, &mut used, &mut bound);
+                } else {
+                    collect_idents_stmts(body, &mut used, &mut bound);
+                }
+                let captures: Vec<String> = used.into_iter().collect();
+
+                let ret_name = return_type
+                    .as_ref()
+                    .map(|t| t.display_name())
+                    .unwrap_or_else(|| "any".to_string());
+                let compiled_fn = CompiledFunction {
+                    name: fn_name.clone(),
+                    owner_rune: None,
+                    visibility: Visibility::Open,
+                    is_static: false,
+                    clearance: None,
+                    is_danger: false,
+                    danger_clearance: None,
+                    purity: PurityLevel::Sys,
+                    max_depth: 256,
+                    params: self.compile_params(params),
+                    return_type: ret_name,
+                    code: lcode,
+                };
+                let fn_idx = self.functions.len();
+                self.functions.push(compiled_fn);
+
+                Self::emit(
+                    out,
+                    OpCode::MakeLambda {
+                        fn_name,
+                        fn_idx,
+                        is_move: *is_move,
+                        captures,
+                    },
+                    span.line,
+                );
             }
             Expr::Unary { op, expr, span } => {
                 self.compile_expr(expr, out);
@@ -1015,17 +1858,26 @@ impl Compiler {
                 );
             }
             Expr::Call { callee, args, span } => {
-                for a in args {
-                    self.compile_expr(a, out);
+                let (has_named, arg_names) = self.compile_args_list(args, out);
+                if has_named {
+                    Self::emit(
+                        out,
+                        OpCode::CallNamed {
+                            name: callee.clone(),
+                            arg_names,
+                        },
+                        span.line,
+                    );
+                } else {
+                    Self::emit(
+                        out,
+                        OpCode::Call {
+                            name: callee.clone(),
+                            argc: args.len(),
+                        },
+                        span.line,
+                    );
                 }
-                Self::emit(
-                    out,
-                    OpCode::Call {
-                        name: callee.clone(),
-                        argc: args.len(),
-                    },
-                    span.line,
-                );
             }
             Expr::MethodCall {
                 object,
@@ -1034,17 +1886,26 @@ impl Compiler {
                 span,
             } => {
                 self.compile_expr(object, out);
-                for a in args {
-                    self.compile_expr(a, out);
+                let (has_named, arg_names) = self.compile_args_list(args, out);
+                if has_named {
+                    Self::emit(
+                        out,
+                        OpCode::CallMethodNamed {
+                            method: method.clone(),
+                            arg_names,
+                        },
+                        span.line,
+                    );
+                } else {
+                    Self::emit(
+                        out,
+                        OpCode::CallMethod {
+                            method: method.clone(),
+                            argc: args.len(),
+                        },
+                        span.line,
+                    );
                 }
-                Self::emit(
-                    out,
-                    OpCode::CallMethod {
-                        method: method.clone(),
-                        argc: args.len(),
-                    },
-                    span.line,
-                );
             }
             Expr::MemberAccess {
                 object,
@@ -1090,19 +1951,302 @@ impl Compiler {
                 args,
                 span,
             } => {
-                for a in args {
-                    self.compile_expr(a, out);
+                let (has_named, arg_names) = self.compile_args_list(args, out);
+                if has_named {
+                    Self::emit(
+                        out,
+                        OpCode::BuildRuneNamed {
+                            name: type_name.clone(),
+                            arg_names,
+                        },
+                        span.line,
+                    );
+                } else {
+                    Self::emit(
+                        out,
+                        OpCode::BuildRune {
+                            name: type_name.clone(),
+                            argc: args.len(),
+                        },
+                        span.line,
+                    );
                 }
-                Self::emit(
-                    out,
-                    OpCode::BuildRune {
-                        name: type_name.clone(),
-                        argc: args.len(),
-                    },
-                    span.line,
-                );
             }
         }
+    }
+}
+
+fn collect_idents_stmts(stmts: &[Stmt], used: &mut BTreeSet<String>, bound: &mut BTreeSet<String>) {
+    for st in stmts {
+        match st {
+            Stmt::VarDecl { name, expr, .. } => {
+                collect_idents_expr(expr, used, bound);
+                bound.insert(name.clone());
+            }
+            Stmt::DestructureDecl { names, expr, .. } => {
+                collect_idents_expr(expr, used, bound);
+                for n in names {
+                    bound.insert(n.clone());
+                }
+            }
+            Stmt::ConstDecl(c) => {
+                collect_idents_expr(&c.expr, used, bound);
+                bound.insert(c.name.clone());
+            }
+            Stmt::Assign { target, expr, .. } => {
+                match target {
+                    AssignTarget::Var(v) => {
+                        if !bound.contains(v) {
+                            used.insert(v.clone());
+                        }
+                    }
+                    AssignTarget::Member { object, .. } => collect_idents_expr(object, used, bound),
+                    AssignTarget::Index { object, index } => {
+                        collect_idents_expr(object, used, bound);
+                        collect_idents_expr(index, used, bound);
+                    }
+                }
+                collect_idents_expr(expr, used, bound);
+            }
+            Stmt::ExprStmt { expr, .. } | Stmt::SealReturn { expr: Some(expr), .. } => {
+                collect_idents_expr(expr, used, bound);
+            }
+            Stmt::Branch {
+                condition,
+                then_body,
+                otherwise_body,
+                ..
+            } => {
+                collect_idents_expr(condition, used, bound);
+                collect_idents_stmts(then_body, used, bound);
+                if let Some(eb) = otherwise_body {
+                    collect_idents_stmts(eb, used, bound);
+                }
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                collect_idents_expr(scrutinee, used, bound);
+                for arm in arms {
+                    let mut inner_bound = bound.clone();
+                    collect_pat_binds(&arm.pattern, &mut inner_bound);
+                    if let Some(ref g) = arm.guard {
+                        collect_idents_expr(g, used, &mut inner_bound);
+                    }
+                    collect_idents_stmts(&arm.body, used, &mut inner_bound);
+                }
+            }
+            Stmt::Loopforge { kind, body, .. } => {
+                let mut inner_bound = bound.clone();
+                match kind {
+                    LoopKind::Counted {
+                        var_name,
+                        init_expr,
+                        condition,
+                        step_expr,
+                        ..
+                    } => {
+                        collect_idents_expr(init_expr, used, bound);
+                        inner_bound.insert(var_name.clone());
+                        collect_idents_expr(condition, used, &mut inner_bound);
+                        collect_idents_expr(step_expr, used, &mut inner_bound);
+                    }
+                    LoopKind::Conditioned { condition } => {
+                        collect_idents_expr(condition, used, bound);
+                    }
+                    LoopKind::Each {
+                        var_name,
+                        extra_vars,
+                        iterable,
+                    } => {
+                        collect_idents_expr(iterable, used, bound);
+                        inner_bound.insert(var_name.clone());
+                        for ev in extra_vars {
+                            inner_bound.insert(ev.clone());
+                        }
+                    }
+                    LoopKind::Infinite => {}
+                }
+                collect_idents_stmts(body, used, &mut inner_bound);
+            }
+            Stmt::ArenaForge { body, .. }
+            | Stmt::Defer { body, .. }
+            | Stmt::Unsafe { body, .. } => {
+                collect_idents_stmts(body, used, bound);
+            }
+            Stmt::ForgeTry {
+                try_body,
+                faults,
+                finally_body,
+                ..
+            } => {
+                collect_idents_stmts(try_body, used, bound);
+                for f in faults {
+                    let mut inner = bound.clone();
+                    inner.insert(f.var_name.clone());
+                    collect_idents_stmts(&f.body, used, &mut inner);
+                }
+                if let Some(fin) = finally_body {
+                    collect_idents_stmts(fin, used, bound);
+                }
+            }
+            Stmt::RaiseFault { message, .. } => collect_idents_expr(message, used, bound),
+            Stmt::Prove { condition, .. } => collect_idents_expr(condition, used, bound),
+            Stmt::EnumDecl(_)
+            | Stmt::StructDecl(_)
+            | Stmt::TypeAliasDecl(_)
+            | Stmt::SealReturn { expr: None, .. }
+            | Stmt::BreakForge { .. }
+            | Stmt::ContinueForge { .. } => {}
+        }
+    }
+}
+
+fn collect_pat_binds(pat: &MatchPattern, bound: &mut BTreeSet<String>) {
+    match pat {
+        MatchPattern::IdentBind(v)
+        | MatchPattern::SomeBind(v)
+        | MatchPattern::OkBind(v)
+        | MatchPattern::ErrBind(v) => {
+            bound.insert(v.clone());
+        }
+        MatchPattern::Or(ps) | MatchPattern::Tuple(ps) => {
+            for p in ps {
+                collect_pat_binds(p, bound);
+            }
+        }
+        MatchPattern::StructPat { fields, .. } => {
+            for (_, p) in fields {
+                collect_pat_binds(p, bound);
+            }
+        }
+        MatchPattern::EnumVariant { bindings, .. } => {
+            for b in bindings {
+                bound.insert(b.clone());
+            }
+        }
+        MatchPattern::Wildcard | MatchPattern::Literal(_) | MatchPattern::Range { .. } | MatchPattern::NonePat => {}
+    }
+}
+
+fn collect_idents_expr(expr: &Expr, used: &mut BTreeSet<String>, bound: &mut BTreeSet<String>) {
+    match expr {
+        Expr::Ident(n, _) => {
+            if !bound.contains(n) {
+                used.insert(n.clone());
+            }
+        }
+        Expr::SelfRef(_) => {
+            if !bound.contains("self") {
+                used.insert("self".to_string());
+            }
+        }
+        Expr::InterpString { parts, .. } => {
+            for p in parts {
+                if let InterpPart::Expr { expr: sub, .. } = p {
+                    collect_idents_expr(sub, used, bound);
+                }
+            }
+        }
+        Expr::ArrayLit(items, _) | Expr::TupleLit(items, _) => {
+            for it in items {
+                collect_idents_expr(it, used, bound);
+            }
+        }
+        Expr::MapLit(entries, _) => {
+            for (k, v) in entries {
+                collect_idents_expr(k, used, bound);
+                collect_idents_expr(v, used, bound);
+            }
+        }
+        Expr::StructLit { fields, .. } => {
+            for (_, v) in fields {
+                collect_idents_expr(v, used, bound);
+            }
+        }
+        Expr::NamedArg { value, .. }
+        | Expr::Unary { expr: value, .. }
+        | Expr::Cast { expr: value, .. }
+        | Expr::TryProp { expr: value, .. }
+        | Expr::MemberAccess { object: value, .. } => collect_idents_expr(value, used, bound),
+        Expr::RangeExpr { start, end, .. } => {
+            collect_idents_expr(start, used, bound);
+            collect_idents_expr(end, used, bound);
+        }
+        Expr::Lambda {
+            params,
+            body,
+            expr_body,
+            ..
+        } => {
+            let mut inner = bound.clone();
+            for p in params {
+                inner.insert(p.name.clone());
+            }
+            if let Some(eb) = expr_body {
+                collect_idents_expr(eb, used, &mut inner);
+            } else {
+                collect_idents_stmts(body, used, &mut inner);
+            }
+        }
+        Expr::Binary { left, right, .. }
+        | Expr::Index {
+            object: left,
+            index: right,
+            ..
+        } => {
+            collect_idents_expr(left, used, bound);
+            collect_idents_expr(right, used, bound);
+        }
+        Expr::Pipeline {
+            value,
+            target_fn,
+            extra_args,
+            ..
+        } => {
+            collect_idents_expr(value, used, bound);
+            if !bound.contains(target_fn) {
+                used.insert(target_fn.clone());
+            }
+            for a in extra_args {
+                collect_idents_expr(a, used, bound);
+            }
+        }
+        Expr::Call { callee, args, .. } => {
+            if !bound.contains(callee) {
+                used.insert(callee.clone());
+            }
+            for a in args {
+                collect_idents_expr(a, used, bound);
+            }
+        }
+        Expr::MethodCall { object, args, .. } => {
+            collect_idents_expr(object, used, bound);
+            for a in args {
+                collect_idents_expr(a, used, bound);
+            }
+        }
+        Expr::Slice {
+            object, start, end, ..
+        } => {
+            collect_idents_expr(object, used, bound);
+            if let Some(s) = start {
+                collect_idents_expr(s, used, bound);
+            }
+            if let Some(e) = end {
+                collect_idents_expr(e, used, bound);
+            }
+        }
+        Expr::Construct { args, .. } => {
+            for a in args {
+                collect_idents_expr(a, used, bound);
+            }
+        }
+        Expr::Int(_, _)
+        | Expr::Float(_, _)
+        | Expr::Bool(_, _)
+        | Expr::Char(_, _)
+        | Expr::String(_, _) => {}
     }
 }
 
@@ -1118,21 +2262,15 @@ impl RuneParentArgsHelper for RuneDef {
 /// Компилирует AST программы Malgorath в модуль байткода `MLGBYTE3` без сохранения AST.
 pub fn compile_to_bytecode(program: &Program, total_cost: u64) -> BytecodeModule {
     let mut compiler = Compiler::new();
-    let mut runes = Vec::new();
-    let mut functions = Vec::new();
-    let mut top_stmts = Vec::new();
 
     for item in &program.items {
-        match item {
-            TopLevelItem::Rune(r) => runes.push(compiler.compile_rune(r)),
-            TopLevelItem::Seal(s) => functions.push(compiler.compile_seal(s, None)),
-            TopLevelItem::Stmt(st) => top_stmts.push(st.clone()),
-        }
+        compiler.compile_top_item(item, None);
     }
 
     let mut instructions = Vec::new();
     let mut loop_stack = Vec::new();
     let mut scope_depth = 0usize;
+    let top_stmts = std::mem::take(&mut compiler.top_stmts);
     compiler.compile_stmts(
         &top_stmts,
         &mut instructions,
@@ -1143,6 +2281,7 @@ pub fn compile_to_bytecode(program: &Program, total_cost: u64) -> BytecodeModule
 
     BytecodeModule {
         format_version: MLGB_FORMAT_VERSION,
+        compiler_version: "3.4.0".to_string(),
         lang_version: program.lang_version.clone(),
         entry_name: program.entry_name.clone(),
         bindings: program
@@ -1153,12 +2292,28 @@ pub fn compile_to_bytecode(program: &Program, total_cost: u64) -> BytecodeModule
                 version: b.version.clone(),
             })
             .collect(),
+        uses: program
+            .uses
+            .iter()
+            .map(|u| CompiledUse {
+                path: u.path.clone(),
+                alias: u.alias.clone(),
+                glob: u.glob,
+            })
+            .collect(),
         clearance: program.file_clearance,
         budget: program.budget,
         total_cost,
+        symbol_files: HashMap::new(),
         constants: compiler.constants,
-        runes,
-        functions,
+        consts: compiler.consts,
+        enums: compiler.enums,
+        structs: compiler.structs,
+        traits: compiler.traits,
+        impls: compiler.impls,
+        namespaces: compiler.namespaces,
+        runes: compiler.runes,
+        functions: compiler.functions,
         instructions,
     }
 }
@@ -1184,7 +2339,7 @@ pub fn serialize_bytecode(module: &BytecodeModule) -> MlgResult<Vec<u8>> {
     })?;
     let mut bytes = Vec::with_capacity(total_len);
     bytes.extend_from_slice(MLGB_MAGIC);
-    bytes.extend_from_slice(&MLGB_FORMAT_VERSION.to_le_bytes());
+    bytes.extend_from_slice(&module.format_version.to_le_bytes());
     bytes.extend_from_slice(&crc.to_le_bytes());
     bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
     bytes.extend_from_slice(&payload);
@@ -1210,11 +2365,11 @@ pub fn deserialize_bytecode(bytes: &[u8]) -> MlgResult<BytecodeModule> {
         )
     })?;
     let version = u32::from_le_bytes(ver_bytes);
-    if version != MLGB_FORMAT_VERSION {
+    if version != 3 && version != MLGB_FORMAT_VERSION {
         return Err(Diagnostic::error(
             ErrorKind::BytecodeError,
             format!(
-                "Неподдерживаемая версия байткода: {} (ожидалась {})",
+                "Неподдерживаемая версия байткода: {} (ожидалась 3 или {})",
                 version, MLGB_FORMAT_VERSION
             ),
             Span::unknown(),
@@ -1287,8 +2442,9 @@ pub fn deserialize_bytecode(bytes: &[u8]) -> MlgResult<BytecodeModule> {
 pub fn decompile_to_malgorath(module: &BytecodeModule) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "note{{\n  Декомпилировано из байткода Malgorath (MLGBYTE3 v{})\n  Программа: \"{}\"\n  Стоимость: ~cost({}) / #[budget({})]\n  Инструкций: {}\n}}note\n\n",
+        "note{{\n  Декомпилировано из байткода Malgorath (MLGBYTE3 v{}, компилятор {})\n  Программа: \"{}\"\n  Стоимость: ~cost({}) / #[budget({})]\n  Инструкций: {}\n}}note\n\n",
         module.format_version,
+        module.compiler_version,
         module.entry_name,
         module.total_cost,
         module.budget,
@@ -1308,12 +2464,74 @@ pub fn decompile_to_malgorath(module: &BytecodeModule) -> String {
     out.push_str(&format!("#[clearance({})]\n", module.clearance.as_str()));
     out.push_str(&format!("#[budget({})]\n\n", module.budget));
 
+    for c in &module.consts {
+        let val_str = decompile_single_expr(&c.expr_code, &module.constants);
+        let kw = if c.is_static { "static" } else { "const" };
+        out.push_str(&format!("{} {}: {} := {};\n", kw, c.name, c.ty, val_str));
+    }
+    if !module.consts.is_empty() {
+        out.push('\n');
+    }
+
+    for e in &module.enums {
+        out.push_str(&format!("enum {} {{\n", e.name));
+        for v in &e.variants {
+            if v.fields.is_empty() {
+                if let Some(d) = v.discriminant {
+                    out.push_str(&format!("    {} = {},\n", v.name, d));
+                } else {
+                    out.push_str(&format!("    {},\n", v.name));
+                }
+            } else {
+                let fs: Vec<String> = v
+                    .fields
+                    .iter()
+                    .map(|(fnm, fty)| format!("{}: {}", fnm, fty))
+                    .collect();
+                out.push_str(&format!("    {}({}),\n", v.name, fs.join(", ")));
+            }
+        }
+        out.push_str("};\n\n");
+    }
+
+    for s in &module.structs {
+        if s.c_layout {
+            out.push_str("#[repr(C)]\n");
+        }
+        out.push_str(&format!("struct {} {{\n", s.name));
+        for f in &s.fields {
+            if f.default_code.is_empty() {
+                out.push_str(&format!(
+                    "    {}<{}> {}: {};\n",
+                    f.visibility.as_str(),
+                    f.mutability.as_str(),
+                    f.name,
+                    f.ty
+                ));
+            } else {
+                let def = decompile_single_expr(&f.default_code, &module.constants);
+                out.push_str(&format!(
+                    "    {}<{}> {}: {} := {};\n",
+                    f.visibility.as_str(),
+                    f.mutability.as_str(),
+                    f.name,
+                    f.ty,
+                    def
+                ));
+            }
+        }
+        out.push_str("};\n\n");
+    }
+
     for r in &module.runes {
         decompile_rune(r, &module.constants, &mut out);
         out.push('\n');
     }
 
     for f in &module.functions {
+        if f.name.starts_with("__lambda_") || f.owner_rune.is_some() {
+            continue;
+        }
         decompile_function(f, &module.constants, 0, &mut out);
         out.push('\n');
     }
@@ -1442,6 +2660,7 @@ fn decompile_function(
     } else {
         String::new()
     };
+    let static_prefix = if f.is_static { "static " } else { "" };
     let contract = if f.is_danger {
         format!(
             "#danger[clearance: {}, purity: {}, depth: {}]",
@@ -1457,12 +2676,16 @@ fn decompile_function(
     let params: Vec<String> = f
         .params
         .iter()
-        .map(|p| format!("{} {}: {}", p.mode.as_str(), p.name, p.ty))
+        .map(|p| {
+            let vari = if p.is_variadic { "..." } else { "" };
+            format!("{}{} {}: {}", vari, p.mode.as_str(), p.name, p.ty)
+        })
         .collect();
     out.push_str(&format!(
-        "{}{}seal{} {}({}): {} <{{\n",
+        "{}{}{}seal{} {}({}): {} <{{\n",
         ind,
         vis_prefix,
+        static_prefix,
         contract,
         f.name,
         params.join(", "),
@@ -1507,8 +2730,6 @@ fn decompile_range(
     let mut ip = start;
     let mut expr_stack: Vec<String> = Vec::new();
     let ind = indent(level);
-
-    // Карта активных точек выхода циклов для распознавания break_forge / continue_forge
     let _loop_hints: HashMap<usize, &str> = HashMap::new();
 
     while ip < end {
@@ -1518,7 +2739,6 @@ fn decompile_range(
                 ip += 1;
             }
             OpCode::EnterArena(name) => {
-                // Ищем парный PurgeArena
                 let mut depth = 1usize;
                 let mut j = ip + 1;
                 while j < end && depth > 0 {
@@ -1538,13 +2758,34 @@ fn decompile_range(
             OpCode::PurgeArena(_) => {
                 ip += 1;
             }
+            OpCode::PushDefer(d_code) => {
+                out.push_str(&format!("{}defer {{\n", ind));
+                decompile_range(d_code, 0, d_code.len(), constants, level + 1, out);
+                out.push_str(&format!("{}}};\n", ind));
+                ip += 1;
+            }
+            OpCode::DestructureVar {
+                names,
+                visibility,
+                mutability,
+            } => {
+                let val = expr_stack.pop().unwrap_or_else(|| "()".to_string());
+                out.push_str(&format!(
+                    "{}{}<{}> ({}) := {};\n",
+                    ind,
+                    visibility.as_str(),
+                    mutability,
+                    names.join(", "),
+                    val
+                ));
+                ip += 1;
+            }
             OpCode::PushTry {
                 faults,
                 finally_ip,
                 after_ip,
             } => {
                 let first_fault_ip = faults.first().map(|f| f.handler_ip).unwrap_or(*after_ip);
-                // try_body заканчивается перед PopTry + Jump
                 let mut try_end = first_fault_ip;
                 if try_end >= 2 && matches!(code[try_end - 2].op, OpCode::PopTry) {
                     try_end -= 2;
@@ -1586,7 +2827,6 @@ fn decompile_range(
             }
             OpCode::LoopStepCheck => {
                 if let Some(back_ip) = find_backward_loop_end(code, ip, end) {
-                    // Находим условие (первый JumpIfFalse(back_ip + 1))
                     let mut scan = ip + 1;
                     let mut cond_jf = None;
                     let mut cond_stack = Vec::new();
@@ -1615,7 +2855,6 @@ fn decompile_range(
                 ip += 1;
             }
             OpCode::Dup => {
-                // Короткое замыкание для && / ||
                 let is_short_circuit = ip + 1 < end
                     && matches!(
                         code[ip + 1].op,
@@ -1827,6 +3066,18 @@ fn step_single_expr(
             items.reverse();
             stack.push(format!("[{}]", items.join(", ")));
         }
+        OpCode::BuildTuple(n) => {
+            let mut items = Vec::with_capacity(*n);
+            for _ in 0..*n {
+                items.push(stack.pop().unwrap_or_else(|| "0".to_string()));
+            }
+            items.reverse();
+            if items.len() == 1 {
+                stack.push(format!("({},)", items[0]));
+            } else {
+                stack.push(format!("({})", items.join(", ")));
+            }
+        }
         OpCode::BuildMap(n) => {
             let mut pairs = Vec::with_capacity(*n);
             for _ in 0..*n {
@@ -1837,6 +3088,51 @@ fn step_single_expr(
             pairs.reverse();
             stack.push(format!("#{{ {} }}", pairs.join(", ")));
         }
+        OpCode::BuildRange { inclusive } => {
+            let e = stack.pop().unwrap_or_else(|| "0".to_string());
+            let s = stack.pop().unwrap_or_else(|| "0".to_string());
+            let sym = if *inclusive { "..=" } else { ".." };
+            stack.push(format!("{}{}{}", s, sym, e));
+        }
+        OpCode::BuildStruct { name, field_names } => {
+            let mut vals = Vec::with_capacity(field_names.len());
+            for _ in 0..field_names.len() {
+                vals.push(stack.pop().unwrap_or_else(|| "0".to_string()));
+            }
+            vals.reverse();
+            let parts: Vec<String> = field_names
+                .iter()
+                .zip(vals.iter())
+                .map(|(fnm, v)| format!("{}: {}", fnm, v))
+                .collect();
+            stack.push(format!("{} {{ {} }}", name, parts.join(", ")));
+        }
+        OpCode::FormatInterp { literals, specs } => {
+            let mut exprs = Vec::with_capacity(specs.len());
+            for _ in 0..specs.len() {
+                exprs.push(stack.pop().unwrap_or_else(|| "0".to_string()));
+            }
+            exprs.reverse();
+            let mut out = String::from("\"");
+            for (i, lit) in literals.iter().enumerate() {
+                out.push_str(lit);
+                if i < exprs.len() {
+                    if let Some(Some(sp)) = specs.get(i) {
+                        out.push_str(&format!("{{{}:{}}}", exprs[i], sp));
+                    } else {
+                        out.push_str(&format!("{{{}}}", exprs[i]));
+                    }
+                }
+            }
+            out.push('"');
+            stack.push(out);
+        }
+        OpCode::MakeLambda {
+            fn_name, is_move, ..
+        } => {
+            let mv = if *is_move { "move " } else { "" };
+            stack.push(format!("{}fn /* {} */", mv, fn_name));
+        }
         OpCode::BuildRune { name, argc } => {
             let mut args = Vec::with_capacity(*argc);
             for _ in 0..*argc {
@@ -1844,6 +3140,22 @@ fn step_single_expr(
             }
             args.reverse();
             stack.push(format!("forge {}({})", name, args.join(", ")));
+        }
+        OpCode::BuildRuneNamed { name, arg_names } => {
+            let mut args = Vec::with_capacity(arg_names.len());
+            for _ in 0..arg_names.len() {
+                args.push(stack.pop().unwrap_or_else(|| "0".to_string()));
+            }
+            args.reverse();
+            let parts: Vec<String> = arg_names
+                .iter()
+                .zip(args.iter())
+                .map(|(nm, v)| match nm {
+                    Some(n) => format!("{}: {}", n, v),
+                    None => v.clone(),
+                })
+                .collect();
+            stack.push(format!("forge {}({})", name, parts.join(", ")));
         }
         OpCode::GetField(f) => {
             let obj = stack.pop().unwrap_or_else(|| "self".to_string());
@@ -1873,6 +3185,7 @@ fn step_single_expr(
             let sym = match uop {
                 UnaryOp::Neg => "-",
                 UnaryOp::Not => "!",
+                UnaryOp::BitNot => "~",
             };
             stack.push(format!("{}{}", sym, e));
         }
@@ -1897,6 +3210,22 @@ fn step_single_expr(
             args.reverse();
             stack.push(format!("{}({})", name, args.join(", ")));
         }
+        OpCode::CallNamed { name, arg_names } => {
+            let mut args = Vec::with_capacity(arg_names.len());
+            for _ in 0..arg_names.len() {
+                args.push(stack.pop().unwrap_or_else(|| "0".to_string()));
+            }
+            args.reverse();
+            let parts: Vec<String> = arg_names
+                .iter()
+                .zip(args.iter())
+                .map(|(nm, v)| match nm {
+                    Some(n) => format!("{}: {}", n, v),
+                    None => v.clone(),
+                })
+                .collect();
+            stack.push(format!("{}({})", name, parts.join(", ")));
+        }
         OpCode::CallMethod { method, argc } => {
             let mut args = Vec::with_capacity(*argc);
             for _ in 0..*argc {
@@ -1905,6 +3234,23 @@ fn step_single_expr(
             args.reverse();
             let obj = stack.pop().unwrap_or_else(|| "System".to_string());
             stack.push(format!("{}->>{}({})", obj, method, args.join(", ")));
+        }
+        OpCode::CallMethodNamed { method, arg_names } => {
+            let mut args = Vec::with_capacity(arg_names.len());
+            for _ in 0..arg_names.len() {
+                args.push(stack.pop().unwrap_or_else(|| "0".to_string()));
+            }
+            args.reverse();
+            let obj = stack.pop().unwrap_or_else(|| "System".to_string());
+            let parts: Vec<String> = arg_names
+                .iter()
+                .zip(args.iter())
+                .map(|(nm, v)| match nm {
+                    Some(n) => format!("{}: {}", n, v),
+                    None => v.clone(),
+                })
+                .collect();
+            stack.push(format!("{}->>{}({})", obj, method, parts.join(", ")));
         }
         OpCode::CallPipeline { target, argc } => {
             let mut args = Vec::with_capacity(*argc);
@@ -1938,7 +3284,7 @@ mod tests {
     fn test_no_implicit_main_call_bytecode() {
         let src = r#"
 forge::entry["only_fn"];
-#[lang(3.0)]
+#[lang(3.4)]
 vault<Program@1.0, System@1.0>::bind;
 #[clearance(user)]
 #[budget(50)]
@@ -1976,7 +3322,7 @@ seal[purity: io, depth: 8] main(): void <{
         // Пробуем мутировать реальный байткод и проверять, что нет panic
         let valid_src = r#"
 forge::entry["roundtrip"];
-#[lang(3.0)]
+#[lang(3.4)]
 vault<Program@1.0, System@1.0>::bind;
 #[clearance(user)]
 #[budget(20)]

@@ -7,7 +7,19 @@ pub struct DocCommentLine {
     pub text: String,
 }
 
-/// Все виды лексем (токенов) языка Malgorath v3.3.
+/// Сегмент лексически разобранной интерполированной строки `"Привет, {name:s}!"`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InterpLexSegment {
+    Literal(String),
+    Expr {
+        raw_expr: String,
+        format_spec: Option<String>,
+        line: usize,
+        col: usize,
+    },
+}
+
+/// Все виды лексем (токенов) языка Malgorath v3.4.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // Ключевые слова
@@ -16,6 +28,17 @@ pub enum TokenKind {
     Rune,
     Struct,
     Enum,
+    Trait,
+    Impl,
+    Where,
+    Dyn,
+    Type,
+    Namespace,
+    Use,
+    Pkg,
+    Static,
+    Move,
+    Let,
     Const,
     Include,
     As,
@@ -64,12 +87,14 @@ pub enum TokenKind {
     FloatLit { value: f64, raw: String },
     CharLit(char),
     StringLit(String),
+    InterpString(Vec<InterpLexSegment>),
 
     // Многосимвольные лексемы Malgorath
     DoubleColon, // ::
     Assign,      // :=
-    Eq,          // = (только внутри enum { ... } для дискриминантов)
+    Eq,          // = (только внутри enum { ... } или let x = ...)
     MethodArrow, // ->>
+    Arrow,       // ->
     PipeArrow,   // |>
     FatArrow,    // =>
     Ellipsis,    // ...
@@ -77,7 +102,7 @@ pub enum TokenKind {
     DotDot,      // ..
     TildeCost,   // ~cost
     TildeMem,    // ~mem
-    Tilde,       // ~ (побитовое НЕ)
+    Tilde,       // ~ (побитовое НЕ или модификатор)
     AttrOpen,    // #[
     MapOpen,     // #{
     SealOpen,    // <{
@@ -239,78 +264,125 @@ pub fn tokenize_with_docs(source: &str) -> MlgResult<(Vec<Token>, Vec<DocComment
         let start_line = line;
         let start_col = col;
 
-        // Строковый литерал "..."
-        if ch == '"' {
-            i += 1;
-            col += 1;
-            let mut s = String::new();
-            let mut closed = false;
-            while i < len {
-                let c = chars[i];
-                if c == '"' {
-                    i += 1;
-                    col += 1;
-                    closed = true;
-                    break;
-                } else if c == '\\' {
-                    i += 1;
-                    col += 1;
-                    if i >= len {
+        // Сырые строки: r"""...""" и r"..."
+        if ch == 'r' && i + 1 < len && chars[i + 1] == '"' {
+            let is_triple = i + 3 < len && chars[i + 2] == '"' && chars[i + 3] == '"';
+            if is_triple {
+                i += 4;
+                col += 4;
+                let mut raw = String::new();
+                let mut closed = false;
+                while i < len {
+                    if i + 2 < len && chars[i] == '"' && chars[i + 1] == '"' && chars[i + 2] == '"'
+                    {
+                        i += 3;
+                        col += 3;
+                        closed = true;
                         break;
                     }
-                    match chars[i] {
-                        'n' => s.push('\n'),
-                        'r' => s.push('\r'),
-                        't' => s.push('\t'),
-                        '0' => s.push('\0'),
-                        '\\' => s.push('\\'),
-                        '"' => s.push('"'),
-                        'x' if i + 2 < len => {
-                            let h1 = chars[i + 1];
-                            let h2 = chars[i + 2];
-                            let hex: String = [h1, h2].iter().collect();
-                            if let Ok(byte_val) = u8::from_str_radix(&hex, 16) {
-                                s.push(byte_val as char);
-                                i += 2;
-                                col += 2;
-                            } else {
-                                s.push('\\');
-                                s.push('x');
-                            }
-                        }
-                        other => {
-                            s.push('\\');
-                            s.push(other);
-                        }
+                    let c = chars[i];
+                    raw.push(c);
+                    if c == '\n' {
+                        line += 1;
+                        col = 1;
+                    } else {
+                        col += 1;
                     }
                     i += 1;
-                    col += 1;
-                } else if c == '\n' {
+                }
+                if !closed {
                     return Err(Diagnostic::error_with_details(
                         "E001",
                         ErrorKind::LexError,
-                        "Незакрытый строковый литерал перед переносом строки",
-                        "Закройте строку символом '\"' или используйте '\\n' для переноса.",
-                        Span::new(start_line, start_col, 1),
+                        "Незакрытая многострочная сырая строка r\"\"\"...\"\"\"",
+                        "Добавьте закрывающие три кавычки '\"\"\"'.",
+                        Span::new(start_line, start_col, 4),
                     ));
-                } else {
-                    s.push(c);
+                }
+                tokens.push(Token {
+                    kind: TokenKind::StringLit(raw),
+                    span: Span::new(start_line, start_col, 4),
+                });
+                continue;
+            } else {
+                i += 2;
+                col += 2;
+                let mut raw = String::new();
+                let mut closed = false;
+                while i < len {
+                    let c = chars[i];
+                    if c == '"' {
+                        i += 1;
+                        col += 1;
+                        closed = true;
+                        break;
+                    }
+                    if c == '\n' {
+                        return Err(Diagnostic::error_with_details(
+                            "E001",
+                            ErrorKind::LexError,
+                            "Незакрытая сырая строка перед переносом строки",
+                            "Для многострочных сырых строк используйте r\"\"\"...\"\"\".",
+                            Span::new(start_line, start_col, 2),
+                        ));
+                    }
+                    raw.push(c);
                     i += 1;
                     col += 1;
                 }
+                if !closed {
+                    return Err(Diagnostic::error_with_details(
+                        "E001",
+                        ErrorKind::LexError,
+                        "Незакрытая сырая строка r\"...\"",
+                        "Добавьте закрывающую кавычку '\"'.",
+                        Span::new(start_line, start_col, 2),
+                    ));
+                }
+                tokens.push(Token {
+                    kind: TokenKind::StringLit(raw),
+                    span: Span::new(start_line, start_col, col.saturating_sub(start_col)),
+                });
+                continue;
             }
-            if !closed {
-                return Err(Diagnostic::error_with_details(
-                    "E001",
-                    ErrorKind::LexError,
-                    "Незакрытый строковый литерал",
-                    "Добавьте закрывающую кавычку '\"' в конце строки.",
-                    Span::new(start_line, start_col, 1),
-                ));
-            }
+        }
+
+        // Многострочный строковый литерал """..."""
+        if ch == '"' && i + 2 < len && chars[i + 1] == '"' && chars[i + 2] == '"' {
+            i += 3;
+            col += 3;
+            let (kind, tok_len) = lex_string_body(
+                &chars,
+                &mut i,
+                &mut line,
+                &mut col,
+                start_line,
+                start_col,
+                true,
+            )?;
             tokens.push(Token {
-                kind: TokenKind::StringLit(s),
-                span: Span::new(start_line, start_col, col.saturating_sub(start_col)),
+                kind,
+                span: Span::new(start_line, start_col, tok_len),
+            });
+            continue;
+        }
+
+        // Обычный строковый литерал "..." (поддерживает интерполяцию {expr} и {{ / }})
+        if ch == '"' {
+            i += 1;
+            col += 1;
+            let (kind, tok_len) = lex_string_body(
+                &chars,
+                &mut i,
+                &mut line,
+                &mut col,
+                start_line,
+                start_col,
+                false,
+            )?;
+            tokens.push(Token {
+                kind,
+                span: Span::new(start_line, start_col, tok_len),
             });
             continue;
         }
@@ -528,6 +600,17 @@ pub fn tokenize_with_docs(source: &str) -> MlgResult<(Vec<Token>, Vec<DocComment
                     in_enum_header = true;
                     TokenKind::Enum
                 }
+                "trait" => TokenKind::Trait,
+                "impl" => TokenKind::Impl,
+                "where" => TokenKind::Where,
+                "dyn" => TokenKind::Dyn,
+                "type" => TokenKind::Type,
+                "namespace" => TokenKind::Namespace,
+                "use" => TokenKind::Use,
+                "pkg" => TokenKind::Pkg,
+                "static" => TokenKind::Static,
+                "move" => TokenKind::Move,
+                "let" => TokenKind::Let,
                 "const" => TokenKind::Const,
                 "include" => TokenKind::Include,
                 "as" => TokenKind::As,
@@ -586,6 +669,17 @@ pub fn tokenize_with_docs(source: &str) -> MlgResult<(Vec<Token>, Vec<DocComment
             });
             i += 3;
             col += 3;
+            continue;
+        }
+
+        // Двухсимвольный оператор ->
+        if ch == '-' && i + 1 < len && chars[i + 1] == '>' {
+            tokens.push(Token {
+                kind: TokenKind::Arrow,
+                span: Span::new(start_line, start_col, 2),
+            });
+            i += 2;
+            col += 2;
             continue;
         }
 
@@ -773,7 +867,9 @@ pub fn tokenize_with_docs(source: &str) -> MlgResult<(Vec<Token>, Vec<DocComment
         }
 
         if ch == '=' {
-            if enum_brace_depth > 0 {
+            let allow_eq = enum_brace_depth > 0
+                || tokens.iter().rev().take_while(|t| !matches!(t.kind, TokenKind::Semicolon | TokenKind::LBrace | TokenKind::RBrace)).any(|t| matches!(t.kind, TokenKind::Let | TokenKind::Type | TokenKind::Const));
+            if allow_eq {
                 tokens.push(Token {
                     kind: TokenKind::Eq,
                     span: Span::new(start_line, start_col, 1),
@@ -786,7 +882,7 @@ pub fn tokenize_with_docs(source: &str) -> MlgResult<(Vec<Token>, Vec<DocComment
                 "E001",
                 ErrorKind::LexError,
                 "Неожиданный '=' - в Malgorath присваивание пишется как ':=', а сравнение как '=='",
-                "Замените '=' на ':=' для присваивания или на '==' для проверки равенства (знак '=' допустим только в дискриминантах enum).",
+                "Замените '=' на ':=' для присваивания или на '==' для проверки равенства (знак '=' допустим в enum, type, let и параметрах по умолчанию).",
                 Span::new(start_line, start_col, 1),
             ));
         }
@@ -907,6 +1003,307 @@ pub fn tokenize_with_docs(source: &str) -> MlgResult<(Vec<Token>, Vec<DocComment
     Ok((tokens, docs))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn lex_string_body(
+    chars: &[char],
+    i: &mut usize,
+    line: &mut usize,
+    col: &mut usize,
+    start_line: usize,
+    start_col: usize,
+    multiline: bool,
+) -> MlgResult<(TokenKind, usize)> {
+    let len = chars.len();
+    let mut segments: Vec<InterpLexSegment> = Vec::new();
+    let mut lit_buf = String::new();
+    let mut has_interp = false;
+    let mut closed = false;
+
+    while *i < len {
+        let c = chars[*i];
+        if multiline {
+            if *i + 2 < len && chars[*i] == '"' && chars[*i + 1] == '"' && chars[*i + 2] == '"' {
+                *i += 3;
+                *col += 3;
+                closed = true;
+                break;
+            }
+        } else if c == '"' {
+            *i += 1;
+            *col += 1;
+            closed = true;
+            break;
+        } else if c == '\n' {
+            return Err(Diagnostic::error_with_details(
+                "E001",
+                ErrorKind::LexError,
+                "Незакрытый строковый литерал перед переносом строки",
+                "Закройте строку символом '\"', используйте '\\n' или многострочную строку '\"\"\"...\"\"\"'.",
+                Span::new(start_line, start_col, 1),
+            ));
+        }
+
+        if c == '\\' {
+            *i += 1;
+            *col += 1;
+            if *i >= len {
+                break;
+            }
+            match chars[*i] {
+                'n' => lit_buf.push('\n'),
+                'r' => lit_buf.push('\r'),
+                't' => lit_buf.push('\t'),
+                '0' => lit_buf.push('\0'),
+                '\\' => lit_buf.push('\\'),
+                '"' => lit_buf.push('"'),
+                '{' => lit_buf.push('{'),
+                '}' => lit_buf.push('}'),
+                'x' if *i + 2 < len => {
+                    let hex: String = [chars[*i + 1], chars[*i + 2]].iter().collect();
+                    if let Ok(byte_val) = u8::from_str_radix(&hex, 16) {
+                        lit_buf.push(byte_val as char);
+                        *i += 2;
+                        *col += 2;
+                    } else {
+                        lit_buf.push('\\');
+                        lit_buf.push('x');
+                    }
+                }
+                other => {
+                    lit_buf.push('\\');
+                    lit_buf.push(other);
+                }
+            }
+            *i += 1;
+            *col += 1;
+            continue;
+        }
+
+        // Экранирование {{ -> { и }} -> }
+        if c == '{' && *i + 1 < len && chars[*i + 1] == '{' {
+            lit_buf.push('{');
+            *i += 2;
+            *col += 2;
+            continue;
+        }
+        if c == '}' && *i + 1 < len && chars[*i + 1] == '}' {
+            lit_buf.push('}');
+            *i += 2;
+            *col += 2;
+            continue;
+        }
+
+        // Пустой {} сохраняется как литеральный плейсхолдер для обратной совместимости с System.format(...)
+        if c == '{' && *i + 1 < len && chars[*i + 1] == '}' {
+            lit_buf.push_str("{}");
+            *i += 2;
+            *col += 2;
+            continue;
+        }
+
+        // Интерполяция {выражение} или {выражение:спецификатор}
+        if c == '{' {
+            let expr_line = *line;
+            let expr_col = *col + 1;
+            *i += 1;
+            *col += 1;
+
+            let mut brace_depth = 1usize;
+            let mut paren_depth = 0usize;
+            let mut bracket_depth = 0usize;
+            let mut in_inner_str = false;
+            let mut in_inner_char = false;
+            let mut raw_expr = String::new();
+            let mut format_spec: Option<String> = None;
+            let mut reading_spec = false;
+            let mut found_close = false;
+
+            while *i < len {
+                let ic = chars[*i];
+                if !in_inner_str && !in_inner_char && ic == '}' && brace_depth == 1 {
+                    *i += 1;
+                    *col += 1;
+                    found_close = true;
+                    break;
+                }
+                if ic == '\n' && !multiline {
+                    return Err(Diagnostic::error_with_details(
+                        "E001",
+                        ErrorKind::LexError,
+                        "Незакрытое выражение интерполяции '{...}' в строке",
+                        "Закройте фигурную скобку '}' внутри строки или экранируйте её как '{{'.",
+                        Span::new(expr_line, expr_col, 1),
+                    ));
+                }
+
+                if in_inner_str {
+                    if reading_spec {
+                        return Err(Diagnostic::error(
+                            ErrorKind::FormatError,
+                            "Строковый литерал не допускается внутри спецификатора формата",
+                            Span::new(*line, *col, 1),
+                        ));
+                    }
+                    raw_expr.push(ic);
+                    if ic == '\\' && *i + 1 < len {
+                        *i += 1;
+                        *col += 1;
+                        raw_expr.push(chars[*i]);
+                    } else if ic == '"' {
+                        in_inner_str = false;
+                    }
+                } else if in_inner_char {
+                    raw_expr.push(ic);
+                    if ic == '\\' && *i + 1 < len {
+                        *i += 1;
+                        *col += 1;
+                        raw_expr.push(chars[*i]);
+                    } else if ic == '\'' {
+                        in_inner_char = false;
+                    }
+                } else if reading_spec {
+                    if let Some(ref mut spec) = format_spec {
+                        spec.push(ic);
+                    }
+                } else {
+                    match ic {
+                        '"' => {
+                            in_inner_str = true;
+                            raw_expr.push(ic);
+                        }
+                        '\'' => {
+                            in_inner_char = true;
+                            raw_expr.push(ic);
+                        }
+                        '{' => {
+                            brace_depth += 1;
+                            raw_expr.push(ic);
+                        }
+                        '}' => {
+                            brace_depth = brace_depth.saturating_sub(1);
+                            raw_expr.push(ic);
+                        }
+                        '(' => {
+                            paren_depth += 1;
+                            raw_expr.push(ic);
+                        }
+                        ')' => {
+                            paren_depth = paren_depth.saturating_sub(1);
+                            raw_expr.push(ic);
+                        }
+                        '[' => {
+                            bracket_depth += 1;
+                            raw_expr.push(ic);
+                        }
+                        ']' => {
+                            bracket_depth = bracket_depth.saturating_sub(1);
+                            raw_expr.push(ic);
+                        }
+                        ':' if brace_depth == 1
+                            && paren_depth == 0
+                            && bracket_depth == 0
+                            && *i + 1 < len
+                            && chars[*i + 1] != ':'
+                            && chars[*i + 1] != '=' =>
+                        {
+                            reading_spec = true;
+                            format_spec = Some(String::new());
+                        }
+                        ':' if *i + 1 < len && (chars[*i + 1] == ':' || chars[*i + 1] == '=') => {
+                            raw_expr.push(ic);
+                            *i += 1;
+                            *col += 1;
+                            raw_expr.push(chars[*i]);
+                        }
+                        _ => raw_expr.push(ic),
+                    }
+                }
+
+                if ic == '\n' {
+                    *line += 1;
+                    *col = 1;
+                } else {
+                    *col += 1;
+                }
+                *i += 1;
+            }
+
+            if !found_close {
+                return Err(Diagnostic::error_with_details(
+                    "E001",
+                    ErrorKind::LexError,
+                    "Незакрытая фигурная скобка '{' в интерполяции строки",
+                    "Закройте '{...}' или используйте '{{' для вывода самой скобки.",
+                    Span::new(expr_line, expr_col, 1),
+                ));
+            }
+
+            let trimmed = raw_expr.trim();
+            if trimmed.is_empty() {
+                if let Some(spec) = format_spec {
+                    // Заглушка для "{:02}" в System.format
+                    lit_buf.push('{');
+                    lit_buf.push(':');
+                    lit_buf.push_str(&spec);
+                    lit_buf.push('}');
+                    continue;
+                }
+            }
+
+            // Похоже ли содержимое на JSON-объект вида {"key": ...}? Если строка содержит кавычку в самом начале —
+            // даём подсказку, что в JSON следует использовать r"..." или {{ }}.
+            has_interp = true;
+            if !lit_buf.is_empty() {
+                segments.push(InterpLexSegment::Literal(std::mem::take(&mut lit_buf)));
+            }
+            segments.push(InterpLexSegment::Expr {
+                raw_expr,
+                format_spec,
+                line: expr_line,
+                col: expr_col,
+            });
+            continue;
+        }
+
+        lit_buf.push(c);
+        if c == '\n' {
+            *line += 1;
+            *col = 1;
+        } else {
+            *col += 1;
+        }
+        *i += 1;
+    }
+
+    if !closed {
+        return Err(Diagnostic::error_with_details(
+            "E001",
+            ErrorKind::LexError,
+            if multiline {
+                "Незакрытая многострочная строка \"\"\"...\"\"\""
+            } else {
+                "Незакрытый строковый литерал"
+            },
+            "Добавьте закрывающие кавычки в конце строки.",
+            Span::new(start_line, start_col, 1),
+        ));
+    }
+
+    let tok_len = if multiline {
+        3
+    } else {
+        (*col).saturating_sub(start_col)
+    };
+    if !has_interp {
+        Ok((TokenKind::StringLit(lit_buf), tok_len))
+    } else {
+        if !lit_buf.is_empty() {
+            segments.push(InterpLexSegment::Literal(lit_buf));
+        }
+        Ok((TokenKind::InterpString(segments), tok_len))
+    }
+}
+
 fn starts_with_keyword(chars: &[char], idx: usize, pat: &str) -> bool {
     let pat_chars: Vec<char> = pat.chars().collect();
     if idx + pat_chars.len() > chars.len() {
@@ -955,5 +1352,13 @@ mod tests {
         let toks = tokenize("enum Code { Ok = 200 } ~x;").unwrap();
         assert!(toks.iter().any(|t| t.kind == TokenKind::Eq));
         assert!(toks.iter().any(|t| t.kind == TokenKind::Tilde));
+    }
+
+    #[test]
+    fn test_interpolation_raw_and_multiline_strings() {
+        let toks = tokenize("r\"a\\b{x}\"; \"\"\"hi {name:.2}\"\"\"; \"{}\";").unwrap();
+        assert!(matches!(&toks[0].kind, TokenKind::StringLit(s) if s == "a\\b{x}"));
+        assert!(matches!(&toks[2].kind, TokenKind::InterpString(segs) if segs.len() == 2));
+        assert!(matches!(&toks[4].kind, TokenKind::StringLit(s) if s == "{}"));
     }
 }

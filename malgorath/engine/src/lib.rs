@@ -14,6 +14,7 @@ pub mod lsp;
 pub mod migrate;
 pub mod modules;
 pub mod parser;
+pub mod pkg;
 pub mod profiler;
 pub mod repl;
 pub mod test_runner;
@@ -21,6 +22,10 @@ pub mod typecheck;
 pub mod unsafe_mem;
 pub mod vm;
 
+pub use malgorath_archive as archive_lib;
+pub use malgorath_args as args_lib;
+pub use malgorath_arrow as arrow_lib;
+pub use malgorath_audio as audio_lib;
 pub use malgorath_bignum as bignum_lib;
 pub use malgorath_console as console_lib;
 pub use malgorath_crypto as crypto_lib;
@@ -38,6 +43,7 @@ pub use malgorath_stdlib::{
     algebra, calculus, complex_math, compress_mod, data_mod, error, geometry, hash_mod, net_mod,
     random_mod, system_core, thread_mod, value,
 };
+pub use malgorath_test as test_lib;
 pub use malgorath_text as text_lib;
 pub use malgorath_time as time_lib;
 pub use malgorath_win as win_lib;

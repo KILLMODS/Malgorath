@@ -1,0 +1,10 @@
+[package]
+name = "malgorath-args"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Разбор аргументов командной строки (позиционные, флаги, опции, подкоманды, --help и env fallback) для Malgorath v3.4"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }

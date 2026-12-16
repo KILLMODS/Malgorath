@@ -1,0 +1,13 @@
+[package]
+name = "malgorath-archive"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Работа с архивами ZIP (с паролем и защитой от path traversal), TAR, TAR.GZ и GZ для Malgorath v3.4"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+zip.workspace = true
+tar.workspace = true
+flate2.workspace = true

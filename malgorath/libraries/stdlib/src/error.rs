@@ -86,7 +86,7 @@ impl StackFrame {
     }
 }
 
-/// Категории ошибок языка Malgorath v3.3.
+/// Категории ошибок языка Malgorath v3.4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ErrorKind {
     LexError,
@@ -117,7 +117,21 @@ pub enum ErrorKind {
     UnwrapError,
     VersionError,
     AccessDenied,
+    TraitError,
+    TraitConflict,
     MemoryError,
+    PackageError,
+    NetworkError,
+    AudioError,
+    ArchiveError,
+    ControlError,
+    TimeoutError,
+    FormatError,
+    RegexError,
+    DatabaseError,
+    GuiError,
+    ArrowError,
+    UnsupportedError,
     Warning,
 }
 
@@ -153,7 +167,21 @@ impl ErrorKind {
             ErrorKind::UnwrapError => "E026",
             ErrorKind::VersionError => "E027",
             ErrorKind::AccessDenied => "E028",
+            ErrorKind::TraitError => "E029",
+            ErrorKind::TraitConflict => "E030",
             ErrorKind::MemoryError => "E031",
+            ErrorKind::PackageError => "E032",
+            ErrorKind::NetworkError => "E033",
+            ErrorKind::AudioError => "E034",
+            ErrorKind::ArchiveError => "E035",
+            ErrorKind::ControlError => "E036",
+            ErrorKind::TimeoutError => "E037",
+            ErrorKind::FormatError => "E038",
+            ErrorKind::RegexError => "E039",
+            ErrorKind::DatabaseError => "E040",
+            ErrorKind::GuiError => "E041",
+            ErrorKind::ArrowError => "E042",
+            ErrorKind::UnsupportedError => "E043",
             ErrorKind::Warning => "W001",
         }
     }
@@ -161,35 +189,49 @@ impl ErrorKind {
     /// Подсказка по умолчанию на русском языке: как исправить ошибку.
     pub fn default_hint(&self) -> &'static str {
         match self {
-            ErrorKind::LexError => "Проверьте корректность символов, закрытие кавычек \"...\" или комментария note{ ... }note.",
-            ErrorKind::ParseError => "Проверьте синтаксис конструкции, парность скобок (<{ }>, ( ), [ ]) и точку с запятой ';'.",
-            ErrorKind::PrologueError => "Убедитесь, что файл начинается с 4 директив пролога: forge::entry, vault<...>::bind;, #[clearance(...)], #[budget(...)].",
+            ErrorKind::LexError => "Проверьте корректность символов, закрытие кавычек \"...\", тройных кавычек \"\"\"...\"\"\" или комментария note{ ... }note.",
+            ErrorKind::ParseError => "Проверьте синтаксис конструкции, парность скобок ({ }, <{ }>, ( ), [ ]) и точку с запятой ';'.",
+            ErrorKind::PrologueError => "Добавьте пролог (forge::entry, vault<...>::bind;, #[clearance(...)], #[budget(...)]) или сокращённую точку входа #[entry] seal main().",
             ErrorKind::TerminatorMismatch => "Имя в терминаторе ::end[Имя]; или ::purge[Имя]; должно точно совпадать с именем блока.",
-            ErrorKind::MissingCostAnnotation => "Добавьте положительную оценку стоимости ~cost(N) к объявлению переменной или поля.",
+            ErrorKind::MissingCostAnnotation => "Добавьте положительную оценку стоимости ~cost(N) или используйте упрощённый синтаксис v3.4.",
             ErrorKind::BudgetExceededError => "Увеличьте лимит в #[budget(N)] либо оптимизируйте операции и уменьшите шаг/число итераций.",
-            ErrorKind::MutabilityError => "Замените <imm> на <mut> или 'in' на 'ref', если переменную нужно изменять.",
-            ErrorKind::MemoryTierError => "Примитивы размещайте в ~mem(stack) или ~mem(arena), а сложные типы (string, array, bytes, map, matrix, rune) - в ~mem(heap) или ~mem(arena).",
+            ErrorKind::MutabilityError => "Замените <imm> / let на <mut> / let mut либо 'in' на 'ref', если переменную нужно изменять.",
+            ErrorKind::MemoryTierError => "Примитивы размещайте в ~mem(stack) или ~mem(arena), а сложные типы (string, array, bytes, map, matrix, rune) — в ~mem(heap) или ~mem(arena).",
             ErrorKind::PurityViolationError => "Укажите [purity: io] для консольного вывода или [purity: sys] для системных вызовов.",
             ErrorKind::StackDepthFault => "Увеличьте предел depth: N в заголовке seal[...] либо устраните бесконечную рекурсию.",
             ErrorKind::InvariantViolationError => "Проверьте условие invariant(...) или prove(...) перед изменением состояния.",
-            ErrorKind::CastRequiredError => "Выполните явное приведение типа через cast<ЦелевойТип>(выражение).",
+            ErrorKind::CastRequiredError => "Выполните явное приведение типа через cast<ЦелевойТип>(выражение) или 'выражение as ЦелевойТип'.",
             ErrorKind::ArenaError => "Поместите объявление с ~mem(arena) внутрь блока arena_forge имя <{ ... }> ::purge[имя];.",
             ErrorKind::MissingSealErr => "Завершите блок forge_try ... ::fault(...) обязательным терминатором ::seal_err;.",
-            ErrorKind::TypeError => "Приведите аргументы, операторы и возвращаемые значения к ожидаемым типам.",
+            ErrorKind::TypeError => "Приведите аргументы, кортежи, операторы и возвращаемые значения к ожидаемым типам.",
             ErrorKind::ClearanceError => "Повысьте #[clearance(user|kernel|root)] в прологе и на функции seal#danger[...], если операция доверенная.",
-            ErrorKind::VisibilityError => "Поля locked доступны только внутри своего rune, guarded - также в наследниках; для внешнего доступа используйте open или метод.",
+            ErrorKind::VisibilityError => "Поля locked доступны только внутри своего rune, guarded — также в наследниках; для внешнего доступа используйте open или метод.",
             ErrorKind::MathError => "Проверьте делитель на ноль, область определения функции и размерности матриц/векторов.",
-            ErrorKind::SystemError => "Проверьте права доступа, существование пути и корректность параметров ОС.",
-            ErrorKind::RuntimeError => "Проверьте границы индексов, наличие ключей и инициализацию объектов.",
+            ErrorKind::SystemError => "Проверьте права доступа, существование пути, поддержку ОС и корректность параметров.",
+            ErrorKind::RuntimeError => "Проверьте границы индексов, наличие ключей, дескрипторов и инициализацию объектов.",
             ErrorKind::BytecodeError => "Пересоберите .mlgb файл компилятором malgo-raf --emit=bytecode.",
             ErrorKind::IoError => "Проверьте путь к файлу, права на чтение/запись и наличие свободного места.",
-            ErrorKind::OverflowError => "Используйте более широкий тип (например, i64/u64) или методы wrapping_add/checked_add.",
+            ErrorKind::OverflowError => "Используйте более широкий тип (например, i64/u64/BigInt) или методы checked_add/wrapping_add.",
             ErrorKind::ArchitectureError => "Выберите универсальную библиотеку Win@1.0 либо библиотеку, соответствующую разрядности ОС.",
             ErrorKind::ConflictingArchitectureError => "Удалите один из конфликтующих модулей Win32@1.0 или Win64@1.0 и оставьте либо один из них, либо Win@1.0.",
-            ErrorKind::UnwrapError => "Проверьте значение через is_some()/is_ok() или обработайте с помощью match / unwrap_or().",
-            ErrorKind::VersionError => "Проверьте версию языка в #[lang(3.3)] или выполните malgo-raf --migrate.",
+            ErrorKind::UnwrapError => "Проверьте значение через is_some()/is_ok() или обработайте с помощью match / unwrap_or() / оператора '?'.",
+            ErrorKind::VersionError => "Укажите #[lang(3.4)] или выполните malgo-raf --migrate.",
             ErrorKind::AccessDenied => "Запустите программу от имени администратора (root) и укажите #[clearance(root)] в прологе.",
+            ErrorKind::TraitError => "Реализуйте все обязательные методы и ассоциированные константы интерфейса (trait) в блоке impl Trait for Type.",
+            ErrorKind::TraitConflict => "Устраните дублирование реализации интерфейса или неоднозначный вызов методом квалификации Type::method.",
             ErrorKind::MemoryError => "Проверьте валидность указателя, границы буфера и отсутствие повторного освобождения памяти в блоке unsafe.",
+            ErrorKind::PackageError => "Проверьте mlg.toml, имя/версию пакета и выполните 'malgo-raf pkg install'.",
+            ErrorKind::NetworkError => "Проверьте URL, доступность сети, TLS-сертификат, таймаут или формат HTTP/WebSocket-сообщения.",
+            ErrorKind::AudioError => "Проверьте путь к аудиофайлу (WAV/MP3/OGG/FLAC), параметры частоты/громкости и наличие аудиоустройства.",
+            ErrorKind::ArchiveError => "Проверьте формат архива (ZIP/TAR/TAR.GZ), корректность пароля и безопасность путей без '..'.",
+            ErrorKind::ControlError => "Проверьте #[clearance(root)], подтверждение confirm, fail-safe угол экрана (0,0) и доступность adb/окна.",
+            ErrorKind::TimeoutError => "Увеличьте таймаут операции или проверьте, не заблокирован ли канал/сокет/процесс.",
+            ErrorKind::FormatError => "Проверьте синтаксис JSON/CSV/TOML/INI/XML/YAML или спецификатор форматирования в строке.",
+            ErrorKind::RegexError => "Проверьте корректность шаблона регулярного выражения и скобок групп.",
+            ErrorKind::DatabaseError => "Проверьте строку подключения, SQL-запрос, таблицу и параметры подготовленного выражения.",
+            ErrorKind::GuiError => "Проверьте наличие графического окружения (дисплей), дескриптор окна и типы виджетов.",
+            ErrorKind::ArrowError => "Проверьте границы холста Arrow, лимит шагов/операций кадра, цвета и корректность данных графика.",
+            ErrorKind::UnsupportedError => "Эта операция недоступна на текущей платформе или в headless-среде.",
             ErrorKind::Warning => "Обратите внимание на предупреждение компилятора для повышения надёжности кода.",
         }
     }
@@ -226,10 +268,76 @@ impl fmt::Display for ErrorKind {
             ErrorKind::UnwrapError => "UnwrapError",
             ErrorKind::VersionError => "VersionError",
             ErrorKind::AccessDenied => "AccessDenied",
+            ErrorKind::TraitError => "TraitError",
+            ErrorKind::TraitConflict => "TraitConflict",
             ErrorKind::MemoryError => "MemoryError",
+            ErrorKind::PackageError => "PackageError",
+            ErrorKind::NetworkError => "NetworkError",
+            ErrorKind::AudioError => "AudioError",
+            ErrorKind::ArchiveError => "ArchiveError",
+            ErrorKind::ControlError => "ControlError",
+            ErrorKind::TimeoutError => "TimeoutError",
+            ErrorKind::FormatError => "FormatError",
+            ErrorKind::RegexError => "RegexError",
+            ErrorKind::DatabaseError => "DatabaseError",
+            ErrorKind::GuiError => "GuiError",
+            ErrorKind::ArrowError => "ArrowError",
+            ErrorKind::UnsupportedError => "UnsupportedError",
             ErrorKind::Warning => "CompilerWarning",
         };
         write!(f, "{}", name)
+    }
+}
+
+/// Подробное объяснение кода ошибки для CLI `malgo-raf --explain E0xx`.
+pub fn explain_error_code(code: &str) -> Option<&'static str> {
+    let norm = code.trim().to_ascii_uppercase();
+    match norm.as_str() {
+        "E001" => Some("E001 (LexError): Лексическая ошибка. Возникает при незакрытых кавычках, недопустимых символах, неверной escape-последовательности или незакрытом комментарии note{ ... }note."),
+        "E002" => Some("E002 (ParseError): Синтаксическая ошибка. Проверьте парность скобок ({}, <{}>, (), []), разделители ';', корректность объявления seal/rune/trait/enum/struct."),
+        "E003" => Some("E003 (PrologueError): Ошибка пролога файла. В строгом режиме требуются forge::entry, vault<...>::bind;, #[clearance(...)], #[budget(...)]; в компактном режиме v3.4 достаточно #[entry] seal main()."),
+        "E004" => Some("E004 (TerminatorMismatch): Имя в завершителе ::end[Имя]; или ::purge[Имя]; не совпадает с именем открытого блока."),
+        "E005" => Some("E005 (MissingCostAnnotation): В строгом режиме переменная/поле не содержит положительной аннотации ~cost(N)."),
+        "E006" => Some("E006 (BudgetExceededError): Превышен вычислительный бюджет #[budget(N)]. Увеличьте бюджет или оптимизируйте алгоритм."),
+        "E007" => Some("E007 (MutabilityError): Попытка изменить неизменяемую переменную (<imm> / let) или параметр 'in'."),
+        "E008" => Some("E008 (MemoryTierError): Недопустимый уровень памяти ~mem(...) для данного типа данных (примитивы — stack/arena, составные типы — heap/arena)."),
+        "E009" => Some("E009 (PurityViolationError): Вызов операции ввода-вывода или системной функции внутри seal без соответствующего [purity: io] / [purity: sys]."),
+        "E010" => Some("E010 (StackDepthFault): Превышена максимальная глубина вызовов/рекурсии (depth: N)."),
+        "E011" => Some("E011 (InvariantViolationError): Нарушен инвариант или контракт prove/invariant во время выполнения."),
+        "E012" => Some("E012 (CastRequiredError): Требуется явное приведение типа через cast<T>(x) или 'x as T'."),
+        "E013" => Some("E013 (ArenaError): Использование ~mem(arena) вне блока arena_forge или попытка вернуть ссылку из очищенной арены."),
+        "E014" => Some("E014 (MissingSealErr): Блок обработки ошибок forge_try должен заканчиваться ::seal_err;."),
+        "E015" => Some("E015 (TypeError): Несовместимые типы в выражении, вызове seal, присваивании или сопоставлении с образцом."),
+        "E016" => Some("E016 (ClearanceError): Недостаточный уровень допуска #[clearance(user|kernel|root)] для вызова опасного модуля (Net, Process, OS, Control, Mem)."),
+        "E017" => Some("E017 (VisibilityError): Нарушение инкапсуляции (обращение к locked-полю снаружи rune или guarded-полю вне иерархии)."),
+        "E018" => Some("E018 (MathError): Математическая ошибка (деление на ноль, логарифм/корень из недопустимого числа, несовпадение размеров матриц)."),
+        "E019" => Some("E019 (SystemError): Ошибка подсистемы ОС или отсутствие аппаратной/графической поддержки (например, отсутствие дисплея или аудиоустройства)."),
+        "E020" => Some("E020 (RuntimeError): Общая ошибка времени выполнения (выход за границы индекса, неизвестный метод, закрытый дескриптор)."),
+        "E021" => Some("E021 (BytecodeError): Некорректный или устаревший файл байткода .mlgb."),
+        "E022" => Some("E022 (IoError): Ошибка файлового ввода-вывода (файл не найден, нет прав, путь обхода '..')."),
+        "E023" => Some("E023 (OverflowError): Целочисленное переполнение или выход значения за пределы целевого типа."),
+        "E024" => Some("E024 (ArchitectureError): Выбранная библиотека (Win32/Win64) не соответствует архитектуре запуска."),
+        "E025" => Some("E025 (ConflictingArchitectureError): Одновременный импорт взаимоисключающих модулей Win32 и Win64."),
+        "E026" => Some("E026 (UnwrapError): Вызов unwrap() на None или Err(...). Используйте match, unwrap_or или '?'. "),
+        "E027" => Some("E027 (VersionError): Несовместимая директива #[lang(...)]. Актуальная версия Malgorath — 3.4."),
+        "E028" => Some("E028 (AccessDenied): Операция отклонена системой (недостаточно прав ОС/администратора или нарушена политика безопасности)."),
+        "E029" => Some("E029 (TraitError): Нарушение контракта интерфейса (trait): не реализован обязательный метод, константа или ограничение where."),
+        "E030" => Some("E030 (TraitConflict): Конфликт или дублирование реализаций одного trait для типа."),
+        "E031" => Some("E031 (MemoryError): Ошибка ручного управления памятью в unsafe-блоке (двойное освобождение, выход за буфер, нулевой указатель)."),
+        "E032" => Some("E032 (PackageError): Ошибка менеджера пакетов (некорректный mlg.toml, конфликт версий semver, несовпадение SHA-256 в mlg.lock)."),
+        "E033" => Some("E033 (NetworkError): Сетевая ошибка (DNS, TCP/TLS, HTTP, WebSocket, SMTP или отклонённый сервер)."),
+        "E034" => Some("E034 (AudioError): Ошибка аудиодвижка (формат файла, синтез, микшер или отсутствие устройства вывода)."),
+        "E035" => Some("E035 (ArchiveError): Ошибка архивации (ZIP/TAR/GZ, неверный пароль или небезопасный путь при распаковке)."),
+        "E036" => Some("E036 (ControlError): Ошибка модуля автоматизации OS/Control (требуется #[clearance(root)], confirm, либо сработал fail-safe в углу (0,0))."),
+        "E037" => Some("E037 (TimeoutError): Превышено время ожидания операции (сеть, процесс, канал или блокировка)."),
+        "E038" => Some("E038 (FormatError): Ошибка разбора или сериализации данных (JSON, CSV, TOML, INI, XML, YAML) или строки интерполяции."),
+        "E039" => Some("E039 (RegexError): Синтаксическая ошибка в регулярном выражении."),
+        "E040" => Some("E040 (DatabaseError): Ошибка встроенной базы данных SQLite/Db (синтаксис SQL, ограничения, миграции)."),
+        "E041" => Some("E041 (GuiError): Ошибка графического интерфейса (отсутствует дисплей в headless-среде, неверный handle окна/виджета)."),
+        "E042" => Some("E042 (ArrowError): Ошибка графики Arrow (превышен лимит шагов/операций кадра, неверные координаты, цвет или экспорт)."),
+        "E043" => Some("E043 (UnsupportedError): Функция не реализована на текущей ОС или в текущем режиме запуска."),
+        "W001" => Some("W001 (CompilerWarning): Предупреждение компилятора (устаревшая версия #[lang(...)], неиспользуемая переменная, небезопасный параметр вроде insecure TLS)."),
+        _ => None,
     }
 }
 
@@ -293,7 +401,7 @@ pub fn suggest_similar<'a>(
     best.map(|(_, s)| s)
 }
 
-/// Структурированная диагностика компилятора и виртуальной машины Malgorath v3.3.
+/// Структурированная диагностика компилятора и виртуальной машины Malgorath v3.4.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub code: String,

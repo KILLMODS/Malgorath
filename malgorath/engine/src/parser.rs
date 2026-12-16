@@ -10,6 +10,7 @@ struct AttributeSet {
     danger: bool,
     budget: Option<u64>,
     lang_ver: Option<String>,
+    entry_name: Option<String>,
     manual_memory: bool,
     is_test: bool,
     c_layout: bool,
@@ -21,6 +22,7 @@ pub struct Parser {
     docs: Vec<DocCommentLine>,
     pos: usize,
     eof_fallback: Token,
+    allow_struct_lit: bool,
     pub recovered_diagnostics: Vec<Diagnostic>,
 }
 
@@ -39,6 +41,7 @@ impl Parser {
                 kind: TokenKind::Eof,
                 span: fallback_span,
             },
+            allow_struct_lit: true,
             recovered_diagnostics: Vec::new(),
         }
     }
@@ -188,6 +191,19 @@ impl Parser {
             TokenKind::Cast => Some("cast".to_string()),
             TokenKind::As => Some("as".to_string()),
             TokenKind::Label => Some("label".to_string()),
+            TokenKind::Move => Some("move".to_string()),
+            TokenKind::Type => Some("type".to_string()),
+            TokenKind::Static => Some("static".to_string()),
+            TokenKind::Use => Some("use".to_string()),
+            TokenKind::Pkg => Some("pkg".to_string()),
+            TokenKind::Trait => Some("trait".to_string()),
+            TokenKind::Impl => Some("impl".to_string()),
+            TokenKind::Where => Some("where".to_string()),
+            TokenKind::Dyn => Some("dyn".to_string()),
+            TokenKind::Namespace => Some("namespace".to_string()),
+            TokenKind::Let => Some("let".to_string()),
+            TokenKind::Struct => Some("struct".to_string()),
+            TokenKind::Enum => Some("enum".to_string()),
             _ => None,
         };
         if let Some(n) = name {
@@ -319,6 +335,12 @@ impl Parser {
                 }
                 TokenKind::Seal
                 | TokenKind::Rune
+                | TokenKind::Trait
+                | TokenKind::Impl
+                | TokenKind::Type
+                | TokenKind::Namespace
+                | TokenKind::Use
+                | TokenKind::Static
                 | TokenKind::Struct
                 | TokenKind::Enum
                 | TokenKind::Const
@@ -366,9 +388,18 @@ impl Parser {
         let mut pre_clearance: Option<(ClearanceLevel, Span)> = None;
         let mut pre_budget: Option<(u64, Span)> = None;
         let mut pre_lang: Option<(String, Span)> = None;
+        let mut concise_entry: Option<(String, Span)> = None;
         let mut manual_memory = false;
 
         while self.check(&TokenKind::AttrOpen) {
+            if concise_entry.is_some()
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Ident(ref s) if s == "test" || s == "danger" || s == "repr"
+                )
+            {
+                break;
+            }
             let attrs = self.parse_attribute_block()?;
             if let Some(c) = attrs.clearance {
                 pre_clearance = Some((c, attrs.span));
@@ -379,68 +410,154 @@ impl Parser {
             if let Some(l) = attrs.lang_ver {
                 pre_lang = Some((l, attrs.span));
             }
+            if let Some(e) = attrs.entry_name {
+                concise_entry = Some((e, attrs.span));
+            }
             if attrs.manual_memory {
                 manual_memory = true;
             }
         }
 
-        // 1. Обязательная директива forge::entry["имя_программы"];
-        let entry_span = self.peek().span;
-        if !self.check(&TokenKind::Forge) {
-            return Err(Diagnostic::error_with_details(
-                "E003",
-                ErrorKind::PrologueError,
-                "Отсутствует обязательный пролог: файл должен начинаться с 'forge::entry[\"имя_программы\"];'",
-                "Добавьте в начало файла строки: forge::entry[\"app\"]; #[lang(3.3)] vault<Program@1.0, System@1.0>::bind; #[clearance(user)] #[budget(100)]",
-                entry_span,
-            ));
-        }
-        self.advance();
-        self.expect(
-            TokenKind::DoubleColon,
-            "Ожидалось '::' после 'forge' в прологе",
-        )?;
-        let (entry_kw, entry_kw_span) = self.expect_ident("Ожидалось 'entry' после 'forge::'")?;
-        if entry_kw != "entry" {
-            return Err(Diagnostic::error_with_details(
-                "E003",
-                ErrorKind::PrologueError,
-                format!(
-                    "Ожидалось 'forge::entry[...]', встречено 'forge::{}'",
-                    entry_kw
-                ),
-                "Используйте директиву forge::entry[\"имя\"];.",
-                entry_kw_span,
-            ));
-        }
-        self.expect(TokenKind::LBracket, "Ожидалась '[' после 'forge::entry'")?;
-        let entry_name = match self.peek().kind.clone() {
-            TokenKind::StringLit(s) => {
-                self.advance();
-                if s.trim().is_empty() {
-                    return Err(Diagnostic::error(
-                        ErrorKind::PrologueError,
-                        "Имя программы внутри 'forge::entry[\"\"]' не может быть пустым",
-                        entry_span,
-                    ));
-                }
-                s
+        let mut bindings = Vec::new();
+        let mut uses = Vec::new();
+        let entry_name;
+        let entry_span;
+        let mut is_concise_prologue = false;
+
+        if let Some((cname, cspan)) = concise_entry {
+            is_concise_prologue = true;
+            entry_name = cname;
+            entry_span = cspan;
+            bindings.push(VaultBinding {
+                module: "Program".to_string(),
+                version: "1.0".to_string(),
+                span: cspan,
+            });
+            bindings.push(VaultBinding {
+                module: "System".to_string(),
+                version: "1.0".to_string(),
+                span: cspan,
+            });
+            if self.check(&TokenKind::Vault) {
+                let mut explicit = self.parse_vault_directive()?;
+                bindings.append(&mut explicit);
             }
-            _ => {
-                return Err(Diagnostic::error(
+            while self.check(&TokenKind::Use) {
+                let u = self.parse_use(Visibility::Open)?;
+                if let Some(first) = u.path.first() {
+                    if Self::is_known_stdlib_module(first)
+                        && !bindings.iter().any(|b| b.module == *first)
+                    {
+                        bindings.push(VaultBinding {
+                            module: first.clone(),
+                            version: "1.0".to_string(),
+                            span: u.span,
+                        });
+                    }
+                }
+                uses.push(u);
+            }
+            let vault_span = entry_span;
+            Self::validate_bindings(&bindings, vault_span)?;
+        } else {
+            // 1. Полный канонический пролог: forge::entry["имя_программы"];
+            entry_span = self.peek().span;
+            if !self.check(&TokenKind::Forge) {
+                return Err(Diagnostic::error_with_details(
+                    "E003",
                     ErrorKind::PrologueError,
-                    "Ожидался строковый литерал с именем программы внутри 'forge::entry[\"...\"]'",
-                    self.peek().span,
+                    "Отсутствует обязательный пролог: файл должен начинаться с 'forge::entry[\"имя_программы\"];' или '#[entry(\"имя\")]'",
+                    "Добавьте в начало файла: #[lang(3.4)] forge::entry[\"app\"]; vault<Program@1.0, System@1.0>::bind; #[clearance(user)] #[budget(1000)]",
+                    entry_span,
                 ));
             }
-        };
-        self.expect(TokenKind::RBracket, "Ожидалась ']' после имени программы")?;
-        self.expect(
-            TokenKind::Semicolon,
-            "Ожидалась ';' после 'forge::entry[...]'",
-        )?;
+            self.advance();
+            self.expect(
+                TokenKind::DoubleColon,
+                "Ожидалось '::' после 'forge' в прологе",
+            )?;
+            let (entry_kw, entry_kw_span) =
+                self.expect_ident("Ожидалось 'entry' после 'forge::'")?;
+            if entry_kw != "entry" {
+                return Err(Diagnostic::error_with_details(
+                    "E003",
+                    ErrorKind::PrologueError,
+                    format!(
+                        "Ожидалось 'forge::entry[...]', встречено 'forge::{}'",
+                        entry_kw
+                    ),
+                    "Используйте директиву forge::entry[\"имя\"];.",
+                    entry_kw_span,
+                ));
+            }
+            self.expect(TokenKind::LBracket, "Ожидалась '[' после 'forge::entry'")?;
+            entry_name = match self.peek().kind.clone() {
+                TokenKind::StringLit(s) => {
+                    self.advance();
+                    if s.trim().is_empty() {
+                        return Err(Diagnostic::error(
+                            ErrorKind::PrologueError,
+                            "Имя программы внутри 'forge::entry[\"\"]' не может быть пустым",
+                            entry_span,
+                        ));
+                    }
+                    s
+                }
+                _ => {
+                    return Err(Diagnostic::error(
+                        ErrorKind::PrologueError,
+                        "Ожидался строковый литерал с именем программы внутри 'forge::entry[\"...\"]'",
+                        self.peek().span,
+                    ));
+                }
+            };
+            self.expect(TokenKind::RBracket, "Ожидалась ']' после имени программы")?;
+            self.expect(
+                TokenKind::Semicolon,
+                "Ожидалась ';' после 'forge::entry[...]'",
+            )?;
 
-        while self.check(&TokenKind::AttrOpen) {
+            while self.check(&TokenKind::AttrOpen) {
+                let attrs = self.parse_attribute_block()?;
+                if let Some(c) = attrs.clearance {
+                    pre_clearance = Some((c, attrs.span));
+                }
+                if let Some(b) = attrs.budget {
+                    pre_budget = Some((b, attrs.span));
+                }
+                if let Some(l) = attrs.lang_ver {
+                    pre_lang = Some((l, attrs.span));
+                }
+                if attrs.manual_memory {
+                    manual_memory = true;
+                }
+            }
+
+            // 2. Обязательная директива vault<Program@1.0, System@1.0>::bind;
+            let vault_span = self.peek().span;
+            bindings = self.parse_vault_directive()?;
+            Self::validate_bindings(&bindings, vault_span)?;
+        }
+
+        // 3. Обязательные атрибуты файла #[clearance(...)], #[budget(N)] и #[lang(3.4)] / #[memory(manual)]
+        while self.check(&TokenKind::AttrOpen)
+            && (pre_clearance.is_none() || pre_budget.is_none() || pre_lang.is_none() || !manual_memory)
+        {
+            if pre_clearance.is_some()
+                && pre_budget.is_some()
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Ident(ref s) if s != "lang" && s != "memory" && s != "clearance" && s != "budget"
+                )
+            {
+                break;
+            }
+            if pre_clearance.is_some()
+                && pre_budget.is_some()
+                && matches!(self.peek_at(1).kind, TokenKind::Ident(ref s) if s == "test" || s == "danger" || s == "repr")
+            {
+                break;
+            }
             let attrs = self.parse_attribute_block()?;
             if let Some(c) = attrs.clearance {
                 pre_clearance = Some((c, attrs.span));
@@ -456,7 +573,112 @@ impl Parser {
             }
         }
 
-        // 2. Обязательная директива vault<Program@1.0, System@1.0>::bind;
+        let lang_version = if let Some((ver, ver_span)) = pre_lang {
+            if !matches!(ver.as_str(), "2.0" | "3.0" | "3.1" | "3.2" | "3.3" | "3.4") {
+                return Err(Diagnostic::error_with_details(
+                    "E027",
+                    ErrorKind::VersionError,
+                    format!(
+                        "Неподдерживаемая версия языка #[lang({})] (поддерживаются 2.0..3.4)",
+                        ver
+                    ),
+                    "Укажите #[lang(3.4)] или запустите 'malgo-raf --migrate <файл.mlg>'.",
+                    ver_span,
+                ));
+            }
+            ver
+        } else {
+            "2.0".to_string()
+        };
+
+        let (file_clearance, file_clearance_span) = if let Some(pair) = pre_clearance {
+            pair
+        } else if is_concise_prologue {
+            (ClearanceLevel::User, entry_span)
+        } else {
+            return Err(Diagnostic::error_with_details(
+                "E003",
+                ErrorKind::PrologueError,
+                "Отсутствует обязательный атрибут уровня доступа '#[clearance(user|kernel|root)]' в прологе файла",
+                "Добавьте строку '#[clearance(user)]' перед кодом программы.",
+                self.peek().span,
+            ));
+        };
+
+        let (budget, budget_span) = if let Some(pair) = pre_budget {
+            pair
+        } else if is_concise_prologue {
+            (100_000, entry_span)
+        } else {
+            return Err(Diagnostic::error_with_details(
+                "E003",
+                ErrorKind::PrologueError,
+                "Отсутствует обязательный лимит вычислительной стоимости '#[budget(N)]' в прологе файла",
+                "Добавьте строку '#[budget(100)]' перед кодом программы.",
+                self.peek().span,
+            ));
+        };
+
+        // 4. Разбор элементов верхнего уровня
+        let mut items = Vec::new();
+        let mut includes = Vec::new();
+        while !self.is_eof() {
+            let item_res = self.parse_top_level_item();
+            match item_res {
+                Ok(it) => {
+                    match &it {
+                        TopLevelItem::Include(inc) => includes.push(inc.clone()),
+                        TopLevelItem::Use(u) => {
+                            if let Some(first) = u.path.first() {
+                                if Self::is_known_stdlib_module(first)
+                                    && !bindings.iter().any(|b| b.module == *first)
+                                {
+                                    bindings.push(VaultBinding {
+                                        module: first.clone(),
+                                        version: "1.0".to_string(),
+                                        span: u.span,
+                                    });
+                                }
+                            }
+                            uses.push(u.clone());
+                        }
+                        _ => {}
+                    }
+                    items.push(it);
+                }
+                Err(d) => {
+                    if recover {
+                        self.recovered_diagnostics.push(d);
+                        let before = self.pos;
+                        self.synchronize_to_boundary();
+                        if self.pos == before && !self.is_eof() {
+                            self.advance();
+                        }
+                    } else {
+                        return Err(d);
+                    }
+                }
+            }
+        }
+
+        Ok(Program {
+            lang_version,
+            is_concise_prologue,
+            entry_name,
+            entry_span,
+            bindings,
+            file_clearance,
+            file_clearance_span,
+            budget,
+            budget_span,
+            manual_memory,
+            includes,
+            uses,
+            items,
+        })
+    }
+
+    fn parse_vault_directive(&mut self) -> MlgResult<Vec<VaultBinding>> {
         let vault_span = self.peek().span;
         if !self.check(&TokenKind::Vault) {
             return Err(Diagnostic::error_with_details(
@@ -532,120 +754,7 @@ impl Parser {
             ));
         }
         self.expect(TokenKind::Semicolon, "Ожидалась ';' после '::bind'")?;
-        Self::validate_bindings(&bindings, vault_span)?;
-
-        // 3. Обязательные атрибуты файла #[clearance(...)], #[budget(N)] и #[lang(3.3)] / #[memory(manual)]
-        while self.check(&TokenKind::AttrOpen)
-            && (pre_clearance.is_none() || pre_budget.is_none() || pre_lang.is_none() || !manual_memory)
-        {
-            if pre_clearance.is_some()
-                && pre_budget.is_some()
-                && matches!(
-                    self.peek_at(1).kind,
-                    TokenKind::Ident(ref s) if s != "lang" && s != "memory" && s != "clearance" && s != "budget"
-                )
-            {
-                break;
-            }
-            if pre_clearance.is_some()
-                && pre_budget.is_some()
-                && matches!(self.peek_at(1).kind, TokenKind::Ident(ref s) if s == "test" || s == "danger" || s == "repr")
-            {
-                break;
-            }
-            let attrs = self.parse_attribute_block()?;
-            if let Some(c) = attrs.clearance {
-                pre_clearance = Some((c, attrs.span));
-            }
-            if let Some(b) = attrs.budget {
-                pre_budget = Some((b, attrs.span));
-            }
-            if let Some(l) = attrs.lang_ver {
-                pre_lang = Some((l, attrs.span));
-            }
-            if attrs.manual_memory {
-                manual_memory = true;
-            }
-        }
-
-        let lang_version = if let Some((ver, ver_span)) = pre_lang {
-            if !matches!(ver.as_str(), "2.0" | "3.0" | "3.1" | "3.2" | "3.3") {
-                return Err(Diagnostic::error_with_details(
-                    "E027",
-                    ErrorKind::VersionError,
-                    format!(
-                        "Неподдерживаемая версия языка #[lang({})] (поддерживаются 2.0..3.3)",
-                        ver
-                    ),
-                    "Укажите #[lang(3.3)] или запустите 'malgo-raf --migrate <файл.mlg>'.",
-                    ver_span,
-                ));
-            }
-            ver
-        } else {
-            "2.0".to_string()
-        };
-
-        let (file_clearance, file_clearance_span) = pre_clearance.ok_or_else(|| {
-            Diagnostic::error_with_details(
-                "E003",
-                ErrorKind::PrologueError,
-                "Отсутствует обязательный атрибут уровня доступа '#[clearance(user|kernel|root)]' в прологе файла",
-                "Добавьте строку '#[clearance(user)]' перед кодом программы.",
-                self.peek().span,
-            )
-        })?;
-
-        let (budget, budget_span) = pre_budget.ok_or_else(|| {
-            Diagnostic::error_with_details(
-                "E003",
-                ErrorKind::PrologueError,
-                "Отсутствует обязательный лимит вычислительной стоимости '#[budget(N)]' в прологе файла",
-                "Добавьте строку '#[budget(100)]' перед кодом программы.",
-                self.peek().span,
-            )
-        })?;
-
-        // 4. Разбор элементов верхнего уровня
-        let mut items = Vec::new();
-        let mut includes = Vec::new();
-        while !self.is_eof() {
-            let item_res = self.parse_top_level_item();
-            match item_res {
-                Ok(it) => {
-                    if let TopLevelItem::Include(ref inc) = it {
-                        includes.push(inc.clone());
-                    }
-                    items.push(it);
-                }
-                Err(d) => {
-                    if recover {
-                        self.recovered_diagnostics.push(d);
-                        let before = self.pos;
-                        self.synchronize_to_boundary();
-                        if self.pos == before && !self.is_eof() {
-                            self.advance();
-                        }
-                    } else {
-                        return Err(d);
-                    }
-                }
-            }
-        }
-
-        Ok(Program {
-            lang_version,
-            entry_name,
-            entry_span,
-            bindings,
-            file_clearance,
-            file_clearance_span,
-            budget,
-            budget_span,
-            manual_memory,
-            includes,
-            items,
-        })
+        Ok(bindings)
     }
 
     fn parse_top_level_item(&mut self) -> MlgResult<TopLevelItem> {
@@ -673,6 +782,9 @@ impl Parser {
         if self.check(&TokenKind::Include) {
             return Ok(TopLevelItem::Include(self.parse_include(Visibility::Open)?));
         }
+        if self.check(&TokenKind::Use) {
+            return Ok(TopLevelItem::Use(self.parse_use(Visibility::Open)?));
+        }
 
         if matches!(
             self.peek().kind,
@@ -684,6 +796,22 @@ impl Parser {
                     let vis = self.parse_visibility_kw();
                     return Ok(TopLevelItem::Include(self.parse_include(vis)?));
                 }
+                TokenKind::Use => {
+                    let vis = self.parse_visibility_kw();
+                    return Ok(TopLevelItem::Use(self.parse_use(vis)?));
+                }
+                TokenKind::Type => {
+                    let vis = self.parse_visibility_kw();
+                    return Ok(TopLevelItem::TypeAlias(self.parse_type_alias(vis)?));
+                }
+                TokenKind::Namespace => {
+                    let vis = self.parse_visibility_kw();
+                    return Ok(TopLevelItem::Namespace(self.parse_namespace(vis)?));
+                }
+                TokenKind::Trait => {
+                    let vis = self.parse_visibility_kw();
+                    return Ok(TopLevelItem::Trait(self.parse_trait(vis)?));
+                }
                 TokenKind::Enum => {
                     let vis = self.parse_visibility_kw();
                     return Ok(TopLevelItem::Enum(self.parse_enum(vis)?));
@@ -694,11 +822,19 @@ impl Parser {
                 }
                 TokenKind::Const => {
                     let vis = self.parse_visibility_kw();
-                    return Ok(TopLevelItem::Const(self.parse_const(vis)?));
+                    return Ok(TopLevelItem::Const(self.parse_const(vis, false)?));
+                }
+                TokenKind::Static => {
+                    let vis = self.parse_visibility_kw();
+                    self.advance();
+                    if self.check(&TokenKind::Const) {
+                        return Ok(TopLevelItem::Const(self.parse_const(vis, true)?));
+                    }
+                    return Ok(TopLevelItem::Const(self.parse_static_as_const(vis)?));
                 }
                 TokenKind::Seal => {
                     let vis = self.parse_visibility_kw();
-                    let s = self.parse_seal(vis, combined_clr, combined_danger, is_test)?;
+                    let s = self.parse_seal(vis, combined_clr, combined_danger, is_test, false)?;
                     return Ok(TopLevelItem::Seal(s));
                 }
                 _ => {}
@@ -707,18 +843,42 @@ impl Parser {
 
         if self.check(&TokenKind::Rune) {
             Ok(TopLevelItem::Rune(self.parse_rune()?))
+        } else if self.check(&TokenKind::Trait) {
+            Ok(TopLevelItem::Trait(self.parse_trait(Visibility::Open)?))
+        } else if self.check(&TokenKind::Impl) {
+            Ok(TopLevelItem::Impl(self.parse_impl()?))
+        } else if self.check(&TokenKind::Type) {
+            Ok(TopLevelItem::TypeAlias(self.parse_type_alias(Visibility::Open)?))
+        } else if self.check(&TokenKind::Namespace) {
+            Ok(TopLevelItem::Namespace(self.parse_namespace(Visibility::Open)?))
         } else if self.check(&TokenKind::Enum) {
             Ok(TopLevelItem::Enum(self.parse_enum(Visibility::Open)?))
         } else if self.check(&TokenKind::Struct) {
             Ok(TopLevelItem::Struct(self.parse_struct(Visibility::Open, c_layout)?))
         } else if self.check(&TokenKind::Const) {
-            Ok(TopLevelItem::Const(self.parse_const(Visibility::Open)?))
+            Ok(TopLevelItem::Const(self.parse_const(Visibility::Open, false)?))
+        } else if self.check(&TokenKind::Static) {
+            self.advance();
+            if self.check(&TokenKind::Const) {
+                Ok(TopLevelItem::Const(self.parse_const(Visibility::Open, true)?))
+            } else if self.check(&TokenKind::Seal) {
+                Ok(TopLevelItem::Seal(self.parse_seal(
+                    Visibility::Open,
+                    combined_clr,
+                    combined_danger,
+                    is_test,
+                    true,
+                )?))
+            } else {
+                Ok(TopLevelItem::Const(self.parse_static_as_const(Visibility::Open)?))
+            }
         } else if self.check(&TokenKind::Seal) {
             Ok(TopLevelItem::Seal(self.parse_seal(
                 Visibility::Open,
                 combined_clr,
                 combined_danger,
                 is_test,
+                false,
             )?))
         } else {
             if combined_clr.is_some() || combined_danger || is_test || c_layout {
@@ -743,6 +903,12 @@ impl Parser {
 
     fn parse_include(&mut self, visibility: Visibility) -> MlgResult<IncludeDirective> {
         let tok = self.expect(TokenKind::Include, "Ожидалось 'include'")?;
+        let is_pkg = if self.check(&TokenKind::Pkg) {
+            self.advance();
+            true
+        } else {
+            false
+        };
         let path = match self.peek().kind.clone() {
             TokenKind::StringLit(s) => {
                 self.advance();
@@ -751,7 +917,11 @@ impl Parser {
             _ => {
                 return Err(Diagnostic::error(
                     ErrorKind::ParseError,
-                    "После 'include' ожидался путь к файлу в кавычках, например include \"math.mlg\";",
+                    if is_pkg {
+                        "После 'include pkg' ожидалось имя пакета в кавычках, например include pkg \"json_extra\";"
+                    } else {
+                        "После 'include' ожидался путь к файлу в кавычках, например include \"math.mlg\";"
+                    },
                     self.peek().span,
                 ));
             }
@@ -766,8 +936,338 @@ impl Parser {
         self.expect(TokenKind::Semicolon, "Ожидалась ';' после 'include'")?;
         Ok(IncludeDirective {
             visibility,
+            is_pkg,
             path,
             alias,
+            span: tok.span,
+        })
+    }
+
+    fn parse_use(&mut self, visibility: Visibility) -> MlgResult<UseDirective> {
+        let tok = self.expect(TokenKind::Use, "Ожидалось 'use'")?;
+        let mut path = Vec::new();
+        let mut glob = false;
+        let (first, _) = self.expect_ident("Ожидалось имя модуля или пространства имён после 'use'")?;
+        path.push(first);
+        while self.check(&TokenKind::DoubleColon) || self.check(&TokenKind::Dot) {
+            self.advance();
+            if self.check(&TokenKind::Star) {
+                self.advance();
+                glob = true;
+                break;
+            }
+            let (seg, _) = self.expect_ident("Ожидалось имя элемента в пути 'use'")?;
+            path.push(seg);
+        }
+        // Поддержка краткого списка `use Time, Files;`
+        if !glob && path.len() == 1 && self.check(&TokenKind::Comma) {
+            while self.check(&TokenKind::Comma) {
+                self.advance();
+                if self.check(&TokenKind::Semicolon) {
+                    break;
+                }
+                let (next_mod, _) = self.expect_ident("Ожидалось имя модуля после ',' в 'use'")?;
+                path.push(next_mod);
+            }
+        }
+        let alias = if self.check(&TokenKind::As) {
+            self.advance();
+            let (a, _) = self.expect_ident("Ожидался псевдоним после 'as'")?;
+            Some(a)
+        } else {
+            None
+        };
+        self.expect(TokenKind::Semicolon, "Ожидалась ';' после 'use'")?;
+        Ok(UseDirective {
+            visibility,
+            path,
+            alias,
+            glob,
+            span: tok.span,
+        })
+    }
+
+    fn parse_type_alias(&mut self, visibility: Visibility) -> MlgResult<TypeAliasDef> {
+        let tok = self.expect(TokenKind::Type, "Ожидалось 'type'")?;
+        let doc = self.doc_for_line(tok.span.line);
+        let (name, _) = self.expect_ident("Ожидалось имя псевдонима типа после 'type'")?;
+        let type_params = self.parse_type_params()?;
+        if self.check(&TokenKind::Assign) || self.check(&TokenKind::Eq) {
+            self.advance();
+        } else {
+            return Err(Diagnostic::error(
+                ErrorKind::ParseError,
+                "Ожидалось '=' или ':=' в объявлении псевдонима 'type Имя = Тип;'",
+                self.peek().span,
+            ));
+        }
+        let target = self.parse_type()?;
+        self.expect(TokenKind::Semicolon, "Ожидалась ';' после 'type'")?;
+        Ok(TypeAliasDef {
+            name,
+            visibility,
+            doc,
+            type_params,
+            target,
+            span: tok.span,
+        })
+    }
+
+    fn parse_namespace(&mut self, visibility: Visibility) -> MlgResult<NamespaceDef> {
+        let tok = self.expect(TokenKind::Namespace, "Ожидалось 'namespace'")?;
+        let doc = self.doc_for_line(tok.span.line);
+        let (name, _) = self.expect_ident("Ожидалось имя пространства имён после 'namespace'")?;
+        let is_seal = if self.check(&TokenKind::SealOpen) {
+            self.advance();
+            true
+        } else {
+            self.expect(TokenKind::LBrace, "Ожидалось '{' или '<{' для 'namespace'")?;
+            false
+        };
+        let mut items = Vec::new();
+        while !self.check(&TokenKind::RBrace)
+            && !self.check(&TokenKind::SealClose)
+            && !self.is_eof()
+        {
+            items.push(self.parse_top_level_item()?);
+        }
+        if is_seal {
+            self.expect(TokenKind::SealClose, "Ожидалось '}>' в конце 'namespace'")?;
+        } else {
+            self.expect(TokenKind::RBrace, "Ожидалась '}' в конце 'namespace'")?;
+        }
+        if self.check(&TokenKind::DoubleColon) {
+            self.parse_end_terminator(&name)?;
+        }
+        Ok(NamespaceDef {
+            name,
+            visibility,
+            doc,
+            items,
+            span: tok.span,
+        })
+    }
+
+    fn parse_trait(&mut self, visibility: Visibility) -> MlgResult<TraitDef> {
+        let tok = self.expect(TokenKind::Trait, "Ожидалось 'trait'")?;
+        let doc = self.doc_for_line(tok.span.line);
+        let (name, _) = self.expect_ident("Ожидалось имя интерфейса после 'trait'")?;
+        let type_params = self.parse_type_params()?;
+        let mut super_traits = Vec::new();
+        if self.check(&TokenKind::Colon) {
+            self.advance();
+            loop {
+                let (st, _) = self.expect_ident("Ожидалось имя родительского интерфейса после ':'")?;
+                super_traits.push(st);
+                if self.check(&TokenKind::Plus) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+        }
+        let where_bounds = self.parse_where_bounds()?;
+        let is_seal = if self.check(&TokenKind::SealOpen) {
+            self.advance();
+            true
+        } else {
+            self.expect(TokenKind::LBrace, "Ожидалось '{' или '<{' для тела 'trait'")?;
+            false
+        };
+
+        let mut consts = Vec::new();
+        let mut methods = Vec::new();
+        while !self.check(&TokenKind::RBrace)
+            && !self.check(&TokenKind::SealClose)
+            && !self.is_eof()
+        {
+            if self.check(&TokenKind::Const) {
+                let ctok = self.advance();
+                let (cname, _) = self.expect_ident("Ожидалось имя константы интерфейса")?;
+                self.expect(TokenKind::Colon, "Ожидалось ':' после имени константы")?;
+                let ty = self.parse_type()?;
+                let default_expr = if self.check(&TokenKind::Assign) || self.check(&TokenKind::Eq) {
+                    self.advance();
+                    Some(self.parse_expr()?)
+                } else {
+                    None
+                };
+                self.expect(TokenKind::Semicolon, "Ожидалась ';' после const в trait")?;
+                consts.push(TraitConstDecl {
+                    name: cname,
+                    ty,
+                    default_expr,
+                    span: ctok.span,
+                });
+                continue;
+            }
+
+            let is_static = if self.check(&TokenKind::Static) {
+                self.advance();
+                true
+            } else {
+                false
+            };
+            let mt_tok = self.expect(TokenKind::Seal, "Внутри 'trait' методы объявляются через 'seal'")?;
+            let mdoc = self.doc_for_line(mt_tok.span.line);
+            let mut purity = PurityLevel::Pure;
+            let mut max_depth = 32usize;
+            if self.check(&TokenKind::LBracket) {
+                let mut dc = None;
+                let mut pu = None;
+                let mut dp = None;
+                self.parse_seal_contract_brackets(&mut dc, &mut pu, &mut dp, false)?;
+                purity = pu.unwrap_or(PurityLevel::Pure);
+                max_depth = dp.unwrap_or(32);
+            }
+            let (mname, _) = self.expect_ident("Ожидалось имя метода интерфейса")?;
+            let m_tp = self.parse_type_params()?;
+            let params = self.parse_params(true)?;
+            let return_type = if self.check(&TokenKind::Colon) || self.check(&TokenKind::Arrow) {
+                self.advance();
+                self.parse_type()?
+            } else {
+                MlgType::Void
+            };
+            let default_body = if self.check(&TokenKind::SealOpen) || self.check(&TokenKind::LBrace) {
+                let b = self.parse_flex_block()?;
+                if self.check(&TokenKind::DoubleColon) {
+                    self.parse_end_terminator(&mname)?;
+                }
+                Some(b)
+            } else {
+                self.expect(TokenKind::Semicolon, "Ожидалась ';' после сигнатуры метода trait")?;
+                None
+            };
+            methods.push(TraitMethodSig {
+                name: mname,
+                doc: mdoc,
+                type_params: m_tp,
+                purity,
+                max_depth,
+                params,
+                return_type,
+                default_body,
+                is_static,
+                span: mt_tok.span,
+            });
+        }
+
+        if is_seal {
+            self.expect(TokenKind::SealClose, "Ожидалось '}>' в конце 'trait'")?;
+        } else {
+            self.expect(TokenKind::RBrace, "Ожидалась '}' в конце 'trait'")?;
+        }
+        if self.check(&TokenKind::DoubleColon) {
+            self.parse_end_terminator(&name)?;
+        }
+
+        Ok(TraitDef {
+            name,
+            visibility,
+            doc,
+            type_params,
+            super_traits,
+            where_bounds,
+            consts,
+            methods,
+            span: tok.span,
+        })
+    }
+
+    fn parse_impl(&mut self) -> MlgResult<ImplDef> {
+        let tok = self.expect(TokenKind::Impl, "Ожидалось 'impl'")?;
+        let doc = self.doc_for_line(tok.span.line);
+        let type_params = self.parse_type_params()?;
+        let (first_ident, _) = self.expect_ident("Ожидалось имя интерфейса или типа после 'impl'")?;
+        // Пропускаем возможные аргументы типа у trait/type: Foo<T>
+        if self.check(&TokenKind::Lt) {
+            let _ = self.parse_type_params()?;
+        }
+        let (trait_name, target_type) = if self.check(&TokenKind::For) {
+            self.advance();
+            let (target, _) = self.expect_ident("Ожидалось имя целевого типа после 'for'")?;
+            if self.check(&TokenKind::Lt) {
+                let _ = self.parse_type_params()?;
+            }
+            (Some(first_ident), target)
+        } else {
+            (None, first_ident)
+        };
+        let where_bounds = self.parse_where_bounds()?;
+        let is_seal = if self.check(&TokenKind::SealOpen) {
+            self.advance();
+            true
+        } else {
+            self.expect(TokenKind::LBrace, "Ожидалось '{' или '<{' для тела 'impl'")?;
+            false
+        };
+
+        let mut consts = Vec::new();
+        let mut methods = Vec::new();
+        while !self.check(&TokenKind::RBrace)
+            && !self.check(&TokenKind::SealClose)
+            && !self.is_eof()
+        {
+            let mut attr_clr = None;
+            let mut attr_danger = false;
+            let mut attr_test = false;
+            while self.check(&TokenKind::AttrOpen) {
+                let attrs = self.parse_attribute_block()?;
+                if attrs.clearance.is_some() {
+                    attr_clr = attrs.clearance;
+                }
+                if attrs.danger {
+                    attr_danger = true;
+                }
+                if attrs.is_test {
+                    attr_test = true;
+                }
+            }
+            let vis = if matches!(
+                self.peek().kind,
+                TokenKind::Open | TokenKind::Locked | TokenKind::Guarded
+            ) {
+                self.parse_visibility_kw()
+            } else {
+                Visibility::Open
+            };
+            let is_static = if self.check(&TokenKind::Static) {
+                self.advance();
+                true
+            } else {
+                false
+            };
+            if self.check(&TokenKind::Const) {
+                consts.push(self.parse_const(vis, is_static)?);
+            } else if self.check(&TokenKind::Seal) {
+                methods.push(self.parse_seal(vis, attr_clr, attr_danger, attr_test, is_static)?);
+            } else {
+                return Err(Diagnostic::error(
+                    ErrorKind::ParseError,
+                    "Внутри 'impl' допускаются только объявления 'const' и методов 'seal'",
+                    self.peek().span,
+                ));
+            }
+        }
+
+        if is_seal {
+            self.expect(TokenKind::SealClose, "Ожидалось '}>' в конце 'impl'")?;
+        } else {
+            self.expect(TokenKind::RBrace, "Ожидалась '}' в конце 'impl'")?;
+        }
+        if self.check(&TokenKind::DoubleColon) {
+            self.parse_end_terminator(&target_type)?;
+        }
+
+        Ok(ImplDef {
+            trait_name,
+            target_type,
+            type_params,
+            where_bounds,
+            doc,
+            consts,
+            methods,
             span: tok.span,
         })
     }
@@ -947,18 +1447,26 @@ impl Parser {
         })
     }
 
-    fn parse_const(&mut self, visibility: Visibility) -> MlgResult<ConstDef> {
+    fn parse_const(&mut self, visibility: Visibility, is_static: bool) -> MlgResult<ConstDef> {
         let tok = self.expect(TokenKind::Const, "Ожидалось 'const'")?;
         let doc = self.doc_for_line(tok.span.line);
         let (name, span) = self.expect_ident("Ожидалось имя константы после 'const'")?;
-        self.expect(TokenKind::Colon, "Ожидалось ':' после имени константы")?;
-        let ty = self.parse_type()?;
-        self.expect(
-            TokenKind::Assign,
-            "Ожидалось ':=' при инициализации константы 'const'",
-        )?;
+        let ty = if self.check(&TokenKind::Colon) {
+            self.advance();
+            self.parse_type()?
+        } else {
+            MlgType::Any
+        };
+        if self.check(&TokenKind::Assign) || self.check(&TokenKind::Eq) {
+            self.advance();
+        } else {
+            return Err(Diagnostic::error(
+                ErrorKind::ParseError,
+                "Ожидалось ':=' или '=' при инициализации константы 'const'",
+                self.peek().span,
+            ));
+        }
         let expr = self.parse_expr()?;
-        // Допускаем опциональные аннотации для совместимости
         let _ = self.parse_annotations()?;
         self.expect(TokenKind::Semicolon, "Ожидалась ';' после 'const'")?;
         Ok(ConstDef {
@@ -967,7 +1475,32 @@ impl Parser {
             doc,
             ty,
             expr,
+            is_static,
             span,
+        })
+    }
+
+    fn parse_static_as_const(&mut self, visibility: Visibility) -> MlgResult<ConstDef> {
+        let span = self.peek().span;
+        let doc = self.doc_for_line(span.line);
+        if self.check(&TokenKind::Lt) {
+            let _ = self.parse_mutability()?;
+        }
+        let (name, nspan) = self.expect_ident("Ожидалось имя статической переменной")?;
+        self.expect(TokenKind::Colon, "Ожидалось ':' после имени static")?;
+        let ty = self.parse_type()?;
+        self.expect(TokenKind::Assign, "Ожидалось ':=' при инициализации static")?;
+        let expr = self.parse_expr()?;
+        let _ = self.parse_annotations()?;
+        self.expect(TokenKind::Semicolon, "Ожидалась ';' после static")?;
+        Ok(ConstDef {
+            name,
+            visibility,
+            doc,
+            ty,
+            expr,
+            is_static: true,
+            span: nspan,
         })
     }
 
@@ -982,50 +1515,60 @@ impl Parser {
         validate_vault_architectures(&names, target_arch, caps, vault_span)
     }
 
+    fn is_known_stdlib_module(name: &str) -> bool {
+        matches!(
+            name,
+            "Program"
+                | "System"
+                | "Algebra"
+                | "Geometry"
+                | "Calculus"
+                | "Complex"
+                | "SystemCore"
+                | "Files"
+                | "Win"
+                | "Win32"
+                | "Win64"
+                | "Time"
+                | "OS"
+                | "Control"
+                | "Hash"
+                | "Compress"
+                | "Data"
+                | "Random"
+                | "Net"
+                | "Thread"
+                | "Mem"
+                | "Collections"
+                | "Ffi"
+                | "Format"
+                | "Disasm"
+                | "Diff"
+                | "Text"
+                | "Regex"
+                | "Console"
+                | "Process"
+                | "Crypto"
+                | "Db"
+                | "BigNum"
+                | "Log"
+                | "Image"
+                | "Gui"
+                | "Args"
+                | "Audio"
+                | "Archive"
+                | "Test"
+                | "Arrow"
+        )
+    }
+
     fn validate_bindings(bindings: &[VaultBinding], vault_span: Span) -> MlgResult<()> {
         const STDLIB_VERSION: &str = "1.0";
-        let supported = [
-            "Program",
-            "System",
-            "Algebra",
-            "Geometry",
-            "Calculus",
-            "Complex",
-            "SystemCore",
-            "Files",
-            "Win",
-            "Win32",
-            "Win64",
-            "Time",
-            "OS",
-            "Hash",
-            "Compress",
-            "Data",
-            "Random",
-            "Net",
-            "Thread",
-            "Mem",
-            "Collections",
-            "Ffi",
-            "Format",
-            "Disasm",
-            "Diff",
-            "Text",
-            "Regex",
-            "Console",
-            "Process",
-            "Crypto",
-            "Db",
-            "BigNum",
-            "Log",
-            "Image",
-            "Gui",
-        ];
         let mut has_program = false;
         let mut has_system = false;
 
         for b in bindings {
-            if !supported.contains(&b.module.as_str()) {
+            if !Self::is_known_stdlib_module(b.module.as_str()) {
                 return Err(Diagnostic::error_with_details(
                     "E003",
                     ErrorKind::PrologueError,
@@ -1033,7 +1576,7 @@ impl Parser {
                         "Неизвестная библиотека '{}' в директиве vault<...>::bind",
                         b.module
                     ),
-                    "Проверьте имя модуля (Program, System, Algebra, Files, Hash, Data, Net, Thread, Mem, Format, Disasm, Diff, Text, Regex, Crypto, Db, BigNum и др.).",
+                    "Проверьте имя модуля (Program, System, Algebra, Files, Hash, Data, Net, Thread, Mem, Format, Disasm, Diff, Text, Regex, Crypto, Db, BigNum, Image, Gui, Args, Audio, Archive, Test, Arrow, OS, Control и др.).",
                     b.span,
                 ));
             }
@@ -1159,6 +1702,24 @@ impl Parser {
             "danger" => {
                 out.danger = true;
             }
+            "entry" => {
+                self.expect(TokenKind::LParen, "Ожидалась '(' после 'entry'")?;
+                let ename = match self.peek().kind.clone() {
+                    TokenKind::StringLit(s) if !s.trim().is_empty() => {
+                        self.advance();
+                        s
+                    }
+                    _ => {
+                        return Err(Diagnostic::error(
+                            ErrorKind::PrologueError,
+                            "Внутри #[entry(\"имя\")] ожидалось непустое строковое имя программы",
+                            self.peek().span,
+                        ));
+                    }
+                };
+                out.entry_name = Some(ename);
+                self.expect(TokenKind::RParen, "Ожидалась ')' после имени в #[entry(...)]")?;
+            }
             other => {
                 return Err(Diagnostic::error(
                     ErrorKind::ParseError,
@@ -1210,14 +1771,26 @@ impl Parser {
         self.advance();
         while !self.check(&TokenKind::Gt) && !self.is_eof() {
             let (name, span) = self.expect_ident("Ожидалось имя параметра типа (например T)")?;
-            let bound = if self.check(&TokenKind::Colon) {
+            let mut bounds = Vec::new();
+            if self.check(&TokenKind::Colon) {
                 self.advance();
-                let (b, _) = self.expect_ident("Ожидалось ограничение ('comparable' или 'numeric')")?;
-                Some(b)
-            } else {
-                None
-            };
-            params.push(GenericParam { name, bound, span });
+                loop {
+                    let (b, _) = self.expect_ident("Ожидалось ограничение типа или имя trait")?;
+                    bounds.push(b);
+                    if self.check(&TokenKind::Plus) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let bound = bounds.first().cloned();
+            params.push(GenericParam {
+                name,
+                bound,
+                bounds,
+                span,
+            });
             if self.check(&TokenKind::Comma) {
                 self.advance();
             } else {
@@ -1228,7 +1801,70 @@ impl Parser {
         Ok(params)
     }
 
+    fn parse_where_bounds(&mut self) -> MlgResult<Vec<WhereBound>> {
+        let mut out = Vec::new();
+        if !self.check(&TokenKind::Where) {
+            return Ok(out);
+        }
+        self.advance();
+        while !self.check(&TokenKind::LBrace)
+            && !self.check(&TokenKind::SealOpen)
+            && !self.is_eof()
+        {
+            let (tp, span) = self.expect_ident("Ожидалось имя параметра типа в 'where'")?;
+            self.expect(TokenKind::Colon, "Ожидалось ':' после имени типа в 'where'")?;
+            let mut bounds = Vec::new();
+            loop {
+                let (b, _) = self.expect_ident("Ожидалось имя trait или ограничения в 'where'")?;
+                bounds.push(b);
+                if self.check(&TokenKind::Plus) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            out.push(WhereBound {
+                type_param: tp,
+                bounds,
+                span,
+            });
+            if self.check(&TokenKind::Comma) {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     fn parse_type(&mut self) -> MlgResult<MlgType> {
+        if self.check(&TokenKind::Dyn) {
+            self.advance();
+            let (trait_name, _) = self.expect_ident("Ожидалось имя интерфейса после 'dyn'")?;
+            return Ok(MlgType::TraitObj(trait_name));
+        }
+        if self.check(&TokenKind::LParen) {
+            self.advance();
+            if self.check(&TokenKind::RParen) {
+                self.advance();
+                return Ok(MlgType::Void);
+            }
+            let first = self.parse_type()?;
+            if self.check(&TokenKind::Comma) {
+                let mut elems = vec![first];
+                while self.check(&TokenKind::Comma) {
+                    self.advance();
+                    if self.check(&TokenKind::RParen) {
+                        break;
+                    }
+                    elems.push(self.parse_type()?);
+                }
+                self.expect(TokenKind::RParen, "Ожидалась ')' после типа кортежа")?;
+                return Ok(MlgType::Tuple(elems));
+            }
+            self.expect(TokenKind::RParen, "Ожидалась ')' после типа")?;
+            return Ok(first);
+        }
         let (name, _span) = self.expect_ident("Ожидалось имя типа")?;
         match name.as_str() {
             "int" => Ok(MlgType::Int),
@@ -1255,7 +1891,41 @@ impl Parser {
             "bytes" => Ok(MlgType::Bytes),
             "FileHandle" => Ok(MlgType::FileHandle),
             "seal_ref" => Ok(MlgType::FuncRef),
-            "fn" => Ok(MlgType::Closure),
+            "fn" => {
+                let mut purity = None;
+                let mut clearance = None;
+                if self.check(&TokenKind::LBracket) {
+                    let mut dp = None;
+                    self.parse_seal_contract_brackets(&mut clearance, &mut purity, &mut dp, true)?;
+                }
+                if self.check(&TokenKind::LParen) {
+                    self.advance();
+                    let mut ptypes = Vec::new();
+                    while !self.check(&TokenKind::RParen) && !self.is_eof() {
+                        ptypes.push(self.parse_type()?);
+                        if self.check(&TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "Ожидалась ')' после параметров типа fn")?;
+                    let ret = if self.check(&TokenKind::Arrow) || self.check(&TokenKind::Colon) {
+                        self.advance();
+                        self.parse_type()?
+                    } else {
+                        MlgType::Void
+                    };
+                    Ok(MlgType::FnType {
+                        params: ptypes,
+                        ret: Box::new(ret),
+                        purity,
+                        clearance,
+                    })
+                } else {
+                    Ok(MlgType::Closure)
+                }
+            }
             "bigint" => Ok(MlgType::BigInt),
             "ratio" => Ok(MlgType::Ratio),
             "decimal" => Ok(MlgType::Decimal),
@@ -1314,7 +1984,16 @@ impl Parser {
                 self.expect_type_gt("Ожидалось '>' после result<T, E>")?;
                 Ok(MlgType::Result(Box::new(ok_t), Box::new(err_t)))
             }
-            other => Ok(MlgType::Rune(other.to_string())),
+            other => {
+                let full = if self.check(&TokenKind::DoubleColon) {
+                    self.advance();
+                    let (sub, _) = self.expect_ident("Ожидалось имя типа после '::'")?;
+                    format!("{}::{}", other, sub)
+                } else {
+                    other.to_string()
+                };
+                Ok(MlgType::Rune(full))
+            }
         }
     }
 
@@ -1428,14 +2107,24 @@ impl Parser {
                 self.expect(TokenKind::RParen, "Ожидалась ')' после аргументов родителя")?;
             }
         }
+        let where_bounds = self.parse_where_bounds()?;
 
-        self.expect(TokenKind::LBrace, "Ожидалась '{' для тела rune")?;
+        let is_seal_body = if self.check(&TokenKind::SealOpen) {
+            self.advance();
+            true
+        } else {
+            self.expect(TokenKind::LBrace, "Ожидалась '{' или '<{' для тела rune")?;
+            false
+        };
 
         let mut fields = Vec::new();
         let mut invariants = Vec::new();
         let mut methods = Vec::new();
 
-        while !self.check(&TokenKind::RBrace) && !self.is_eof() {
+        while !self.check(&TokenKind::RBrace)
+            && !self.check(&TokenKind::SealClose)
+            && !self.is_eof()
+        {
             if self.check(&TokenKind::Invariant) {
                 let inv_tok = self.advance();
                 self.expect(TokenKind::LParen, "Ожидалась '(' после 'invariant'")?;
@@ -1492,18 +2181,42 @@ impl Parser {
             } else if self.check(&TokenKind::Guarded) {
                 self.advance();
                 Visibility::Guarded
-            } else if self.check(&TokenKind::Seal) {
+            } else if matches!(
+                self.peek().kind,
+                TokenKind::Seal | TokenKind::Static | TokenKind::Const
+            ) {
                 Visibility::Open
             } else {
                 return Err(Diagnostic::error(
                     ErrorKind::ParseError,
-                    "Внутри 'rune' каждый член должен начинаться с 'open', 'locked', 'guarded', 'invariant' или 'seal'",
+                    "Внутри 'rune' каждый член должен начинаться с 'open', 'locked', 'guarded', 'static', 'const', 'invariant' или 'seal'",
                     self.peek().span,
                 ));
             };
 
+            let is_static = if self.check(&TokenKind::Static) {
+                self.advance();
+                true
+            } else {
+                false
+            };
+
             if self.check(&TokenKind::Seal) {
-                methods.push(self.parse_seal(vis, attr_clr, attr_danger, attr_test)?);
+                methods.push(self.parse_seal(vis, attr_clr, attr_danger, attr_test, is_static)?);
+            } else if self.check(&TokenKind::Const) {
+                let cdef = self.parse_const(vis, is_static)?;
+                fields.push(RuneField {
+                    visibility: cdef.visibility,
+                    mutability: Mutability::Imm,
+                    is_static: true,
+                    is_const: true,
+                    name: cdef.name,
+                    ty: cdef.ty,
+                    default_expr: Some(cdef.expr),
+                    cost: Some(1),
+                    mem_tier: None,
+                    span: cdef.span,
+                });
             } else {
                 let mutability = self.parse_mutability()?;
                 let (field_name, field_span) = self.expect_ident("Ожидалось имя поля")?;
@@ -1523,6 +2236,8 @@ impl Parser {
                 fields.push(RuneField {
                     visibility: vis,
                     mutability,
+                    is_static,
+                    is_const: false,
                     name: field_name,
                     ty,
                     default_expr,
@@ -1533,12 +2248,19 @@ impl Parser {
             }
         }
 
-        self.expect(TokenKind::RBrace, "Ожидалась '}' для закрытия тела rune")?;
-        self.parse_end_terminator(&name)?;
+        if is_seal_body {
+            self.expect(TokenKind::SealClose, "Ожидалось '}>' для закрытия тела rune")?;
+        } else {
+            self.expect(TokenKind::RBrace, "Ожидалась '}' для закрытия тела rune")?;
+        }
+        if is_seal_body || self.check(&TokenKind::DoubleColon) {
+            self.parse_end_terminator(&name)?;
+        }
 
         Ok(RuneDef {
             name,
             type_params,
+            where_bounds,
             doc,
             constructor_params,
             parent,
@@ -1556,6 +2278,7 @@ impl Parser {
         attr_clearance: Option<ClearanceLevel>,
         attr_danger: bool,
         is_test: bool,
+        is_static: bool,
     ) -> MlgResult<SealDef> {
         let seal_tok = self.expect(TokenKind::Seal, "Ожидалось 'seal'")?;
         let doc = self.doc_for_line(seal_tok.span.line);
@@ -1591,48 +2314,36 @@ impl Parser {
                 &mut max_depth,
                 false,
             )?;
-        } else {
-            return Err(Diagnostic::error(
-                ErrorKind::ParseError,
-                "Каждая функция 'seal' требует контракт чистоты и глубины: 'seal[purity: pure|io|sys, depth: N]'",
-                self.peek().span,
-            ));
         }
 
-        let purity_val = purity.ok_or_else(|| {
-            Diagnostic::error(
-                ErrorKind::ParseError,
-                "В заголовке 'seal[...]' отсутствует обязательное поле 'purity: pure|io|sys'",
-                seal_tok.span,
-            )
-        })?;
-        let depth_val = max_depth.ok_or_else(|| {
-            Diagnostic::error(
-                ErrorKind::ParseError,
-                "В заголовке 'seal[...]' отсутствует обязательный лимит глубины 'depth: N'",
-                seal_tok.span,
-            )
-        })?;
+        let purity_val = purity.unwrap_or(PurityLevel::Io);
+        let depth_val = max_depth.unwrap_or(64);
 
-        let (name, _) = self.expect_ident("Ожидалось имя функции после 'seal[...]'")?;
+        let (name, _) = self.expect_ident("Ожидалось имя функции после 'seal'")?;
         let type_params = self.parse_type_params()?;
         let params = self.parse_params(false)?;
-        let return_type = if self.check(&TokenKind::Colon) {
+        let return_type = if self.check(&TokenKind::Colon) || self.check(&TokenKind::Arrow) {
             self.advance();
             self.parse_type()?
         } else {
             MlgType::Void
         };
+        let where_bounds = self.parse_where_bounds()?;
 
-        let body = self.parse_seal_block()?;
-        self.parse_end_terminator(&name)?;
+        let is_seal_open = self.check(&TokenKind::SealOpen);
+        let body = self.parse_flex_block()?;
+        if is_seal_open || self.check(&TokenKind::DoubleColon) {
+            self.parse_end_terminator(&name)?;
+        }
 
         Ok(SealDef {
             name,
             visibility,
             doc,
             is_test,
+            is_static,
             type_params,
+            where_bounds,
             clearance: attr_clearance.or(danger_clearance),
             is_danger,
             danger_clearance,
@@ -1819,9 +2530,11 @@ impl Parser {
     fn parse_stmt(&mut self) -> MlgResult<Stmt> {
         let tok = self.peek().clone();
         match tok.kind {
-            TokenKind::Const => Ok(Stmt::ConstDecl(self.parse_const(Visibility::Open)?)),
+            TokenKind::Const => Ok(Stmt::ConstDecl(self.parse_const(Visibility::Open, false)?)),
+            TokenKind::Type => Ok(Stmt::TypeAliasDecl(self.parse_type_alias(Visibility::Open)?)),
             TokenKind::Enum => Ok(Stmt::EnumDecl(self.parse_enum(Visibility::Open)?)),
             TokenKind::Struct => Ok(Stmt::StructDecl(self.parse_struct(Visibility::Open, false)?)),
+            TokenKind::Let => self.parse_let_stmt(),
             TokenKind::Defer => {
                 self.advance();
                 let body = if self.check(&TokenKind::SealOpen) || self.check(&TokenKind::LBrace) {
@@ -1871,10 +2584,46 @@ impl Parser {
             TokenKind::Open | TokenKind::Locked | TokenKind::Guarded => {
                 if matches!(self.peek_at(1).kind, TokenKind::Const) {
                     let vis = self.parse_visibility_kw();
-                    return Ok(Stmt::ConstDecl(self.parse_const(vis)?));
+                    return Ok(Stmt::ConstDecl(self.parse_const(vis, false)?));
+                }
+                if matches!(self.peek_at(1).kind, TokenKind::Type) {
+                    let vis = self.parse_visibility_kw();
+                    return Ok(Stmt::TypeAliasDecl(self.parse_type_alias(vis)?));
                 }
                 let vis = self.parse_visibility_kw();
                 let mutability = self.parse_mutability()?;
+                if self.check(&TokenKind::LParen) {
+                    self.advance();
+                    let mut names = Vec::new();
+                    while !self.check(&TokenKind::RParen) && !self.is_eof() {
+                        let (n, _) = self.expect_ident("Ожидалось имя переменной в кортеже")?;
+                        names.push(n);
+                        if self.check(&TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "Ожидалась ')' после имён кортежа")?;
+                    let ty = if self.check(&TokenKind::Colon) {
+                        self.advance();
+                        Some(self.parse_type()?)
+                    } else {
+                        None
+                    };
+                    self.expect(TokenKind::Assign, "Ожидалось ':=' при деконструкции кортежа")?;
+                    let expr = self.parse_expr()?;
+                    let _ = self.parse_annotations()?;
+                    self.expect(TokenKind::Semicolon, "Ожидалась ';' после деконструкции")?;
+                    return Ok(Stmt::DestructureDecl {
+                        visibility: vis,
+                        mutability,
+                        names,
+                        ty,
+                        expr,
+                        span: tok.span,
+                    });
+                }
                 let (name, span) = self.expect_ident("Ожидалось имя переменной")?;
                 self.expect(TokenKind::Colon, "Ожидалось ':' после имени переменной")?;
                 let ty = self.parse_type()?;
@@ -2039,6 +2788,93 @@ impl Parser {
         }
     }
 
+    fn parse_let_stmt(&mut self) -> MlgResult<Stmt> {
+        let tok = self.expect(TokenKind::Let, "Ожидалось 'let'")?;
+        let mutability = if self.check(&TokenKind::Mut) {
+            self.advance();
+            Mutability::Mut
+        } else {
+            Mutability::Imm
+        };
+        if self.check(&TokenKind::LParen) {
+            self.advance();
+            let mut names = Vec::new();
+            while !self.check(&TokenKind::RParen) && !self.is_eof() {
+                let (n, _) = self.expect_ident("Ожидалось имя переменной в кортеже 'let (...)'")?;
+                names.push(n);
+                if self.check(&TokenKind::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen, "Ожидалась ')' после имён кортежа")?;
+            let ty = if self.check(&TokenKind::Colon) {
+                self.advance();
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            if self.check(&TokenKind::Eq) || self.check(&TokenKind::Assign) {
+                self.advance();
+            } else {
+                return Err(Diagnostic::error(
+                    ErrorKind::ParseError,
+                    "Ожидалось '=' или ':=' при деконструкции кортежа",
+                    self.peek().span,
+                ));
+            }
+            let expr = self.parse_expr()?;
+            let _ = self.parse_annotations()?;
+            self.expect(TokenKind::Semicolon, "Ожидалась ';' после 'let'")?;
+            return Ok(Stmt::DestructureDecl {
+                visibility: Visibility::Open,
+                mutability,
+                names,
+                ty,
+                expr,
+                span: tok.span,
+            });
+        }
+        let (name, span) = self.expect_ident("Ожидалось имя переменной после 'let'")?;
+        let ty = if self.check(&TokenKind::Colon) {
+            self.advance();
+            self.parse_type()?
+        } else {
+            MlgType::Any
+        };
+        if self.check(&TokenKind::Eq) || self.check(&TokenKind::Assign) {
+            self.advance();
+        } else {
+            return Err(Diagnostic::error(
+                ErrorKind::ParseError,
+                "Ожидалось '=' или ':=' при инициализации 'let'",
+                self.peek().span,
+            ));
+        }
+        let expr = self.parse_expr()?;
+        let (cost, mem_tier) = self.parse_annotations()?;
+        self.expect(TokenKind::Semicolon, "Ожидалась ';' после 'let'")?;
+        Ok(Stmt::VarDecl {
+            visibility: Visibility::Open,
+            mutability,
+            name,
+            ty,
+            expr,
+            cost: Some(cost.unwrap_or(1)),
+            mem_tier,
+            span,
+        })
+    }
+
+    fn parse_header_expr(&mut self) -> MlgResult<Expr> {
+        let prev = self.allow_struct_lit;
+        self.allow_struct_lit = false;
+        let res = self.parse_expr();
+        self.allow_struct_lit = prev;
+        res
+    }
+
     fn parse_if(&mut self) -> MlgResult<Stmt> {
         let if_tok = self.expect(TokenKind::If, "Ожидалось 'if'")?;
         let cond = if self.check(&TokenKind::LParen) {
@@ -2047,7 +2883,7 @@ impl Parser {
             self.expect(TokenKind::RParen, "Ожидалась ')' после условия 'if'")?;
             c
         } else {
-            self.parse_expr()?
+            self.parse_header_expr()?
         };
         let then_body = self.parse_flex_block()?;
         let otherwise_body = if self.check(&TokenKind::Else) {
@@ -2079,7 +2915,7 @@ impl Parser {
             self.expect(TokenKind::RParen, "Ожидалась ')' после условия 'while'")?;
             c
         } else {
-            self.parse_expr()?
+            self.parse_header_expr()?
         };
         let body = self.parse_flex_block()?;
         if self.check(&TokenKind::DoubleColon) {
@@ -2099,43 +2935,88 @@ impl Parser {
         if has_paren {
             self.advance();
         }
-        let (var_name, _) = self.expect_ident("Ожидалось имя переменной цикла 'for'")?;
-        let kind = if self.check(&TokenKind::InMode) {
+        let kind = if !has_paren && self.check(&TokenKind::LParen) {
+            // for (k, v) in map { ... }
             self.advance();
-            let iterable = self.parse_expr()?;
-            if has_paren {
-                self.expect(TokenKind::RParen, "Ожидалась ')' после 'for (... in ...)'")?;
+            let (first_v, _) = self.expect_ident("Ожидалось первое имя переменной кортежа")?;
+            let mut extra = Vec::new();
+            while self.check(&TokenKind::Comma) {
+                self.advance();
+                let (nv, _) = self.expect_ident("Ожидалось имя переменной кортежа")?;
+                extra.push(nv);
             }
-            LoopKind::Each { var_name, iterable }
+            self.expect(TokenKind::RParen, "Ожидалась ')' после кортежа в 'for'")?;
+            self.expect(TokenKind::InMode, "Ожидалось 'in' после кортежа в 'for'")?;
+            let iterable = self.parse_header_expr()?;
+            LoopKind::Each {
+                var_name: first_v,
+                extra_vars: extra,
+                iterable,
+            }
         } else {
-            self.expect(
-                TokenKind::Colon,
-                "Ожидалось ':' (для 'for (i: int := ...)') или 'in'",
-            )?;
-            let var_type = self.parse_type()?;
-            self.expect(TokenKind::Assign, "Ожидалось ':=' для начального значения")?;
-            let init_expr = self.parse_expr()?;
-            let (opt_cost, _) = self.parse_annotations()?;
-            self.expect(
-                TokenKind::Semicolon,
-                "Ожидалась ';' после инициализации 'for'",
-            )?;
-            let condition = self.parse_expr()?;
-            self.expect(TokenKind::Semicolon, "Ожидалась ';' после условия 'for'")?;
-            let (step_target, _) = self.expect_ident("Ожидалось имя счётчика шага 'for'")?;
-            self.expect(TokenKind::Assign, "Ожидалось ':=' в шаге цикла 'for'")?;
-            let step_expr = self.parse_expr()?;
-            if has_paren {
-                self.expect(TokenKind::RParen, "Ожидалась ')' в заголовке 'for'")?;
-            }
-            LoopKind::Counted {
-                var_name,
-                var_type,
-                init_expr,
-                init_cost: opt_cost.unwrap_or(1),
-                condition,
-                step_target,
-                step_expr,
+            let (var_name, _) = self.expect_ident("Ожидалось имя переменной цикла 'for'")?;
+            if self.check(&TokenKind::Comma) {
+                let mut extra = Vec::new();
+                while self.check(&TokenKind::Comma) {
+                    self.advance();
+                    let (nv, _) = self.expect_ident("Ожидалось имя переменной в 'for'")?;
+                    extra.push(nv);
+                }
+                self.expect(TokenKind::InMode, "Ожидалось 'in' в цикле 'for'")?;
+                let iterable = self.parse_header_expr()?;
+                if has_paren {
+                    self.expect(TokenKind::RParen, "Ожидалась ')' после 'for (... in ...)'")?;
+                }
+                LoopKind::Each {
+                    var_name,
+                    extra_vars: extra,
+                    iterable,
+                }
+            } else if self.check(&TokenKind::InMode) {
+                self.advance();
+                let iterable = if has_paren {
+                    self.parse_expr()?
+                } else {
+                    self.parse_header_expr()?
+                };
+                if has_paren {
+                    self.expect(TokenKind::RParen, "Ожидалась ')' после 'for (... in ...)'")?;
+                }
+                LoopKind::Each {
+                    var_name,
+                    extra_vars: Vec::new(),
+                    iterable,
+                }
+            } else {
+                self.expect(
+                    TokenKind::Colon,
+                    "Ожидалось ':' (для 'for (i: int := ...)') или 'in'",
+                )?;
+                let var_type = self.parse_type()?;
+                self.expect(TokenKind::Assign, "Ожидалось ':=' для начального значения")?;
+                let init_expr = self.parse_expr()?;
+                let (opt_cost, _) = self.parse_annotations()?;
+                self.expect(
+                    TokenKind::Semicolon,
+                    "Ожидалась ';' после инициализации 'for'",
+                )?;
+                let condition = self.parse_expr()?;
+                self.expect(TokenKind::Semicolon, "Ожидалась ';' после условия 'for'")?;
+                let (step_target, _) = self.expect_ident("Ожидалось имя счётчика шага 'for'")?;
+                self.expect(TokenKind::Assign, "Ожидалось ':=' в шаге цикла 'for'")?;
+                let step_expr = self.parse_expr()?;
+                if has_paren {
+                    self.expect(TokenKind::RParen, "Ожидалась ')' в заголовке 'for'")?;
+                }
+                LoopKind::Counted {
+                    var_name,
+                    var_type,
+                    init_expr,
+                    init_cost: opt_cost.unwrap_or(1),
+                    condition,
+                    step_target,
+                    step_expr,
+                }
             }
         };
         let body = self.parse_flex_block()?;
@@ -2169,7 +3050,7 @@ impl Parser {
             self.expect(TokenKind::RParen, "Ожидалась ')' после выражения 'match'")?;
             e
         } else {
-            self.parse_expr()?
+            self.parse_header_expr()?
         };
         let open_is_seal = if self.check(&TokenKind::SealOpen) {
             self.advance();
@@ -2328,10 +3209,49 @@ impl Parser {
                 let e = self.parse_primary()?;
                 Ok(MatchPattern::Literal(e))
             }
+            TokenKind::LParen => {
+                self.advance();
+                let mut pats = Vec::new();
+                while !self.check(&TokenKind::RParen) && !self.is_eof() {
+                    pats.push(self.parse_match_pattern()?);
+                    if self.check(&TokenKind::Comma) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen, "Ожидалась ')' после шаблона кортежа")?;
+                Ok(MatchPattern::Tuple(pats))
+            }
             TokenKind::Ident(name) => {
                 let n = name.clone();
+                let nsp = tok.span;
                 self.advance();
-                if self.check(&TokenKind::Dot) || self.check(&TokenKind::DoubleColon) {
+                if self.check(&TokenKind::LBrace) {
+                    self.advance();
+                    let mut fields = Vec::new();
+                    while !self.check(&TokenKind::RBrace) && !self.is_eof() {
+                        let (fname, _) = self.expect_ident("Ожидалось имя поля struct в шаблоне")?;
+                        let subpat = if self.check(&TokenKind::Colon) {
+                            self.advance();
+                            self.parse_match_pattern()?
+                        } else {
+                            MatchPattern::IdentBind(fname.clone())
+                        };
+                        fields.push((fname, subpat));
+                        if self.check(&TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RBrace, "Ожидалась '}' в конце шаблона struct")?;
+                    Ok(MatchPattern::StructPat {
+                        name: n,
+                        fields,
+                        span: nsp,
+                    })
+                } else if self.check(&TokenKind::Dot) || self.check(&TokenKind::DoubleColon) {
                     self.advance();
                     let (vname, _) = self.expect_ident("Ожидалось имя варианта перечисления")?;
                     let mut bindings = Vec::new();
@@ -3016,6 +3936,65 @@ impl Parser {
                 self.advance();
                 Ok(Expr::String(s, tok.span))
             }
+            TokenKind::InterpString(segs) => {
+                self.advance();
+                let mut parts = Vec::with_capacity(segs.len());
+                for seg in segs {
+                    match seg {
+                        crate::lexer::InterpLexSegment::Literal(s) => {
+                            parts.push(InterpPart::Literal(s));
+                        }
+                        crate::lexer::InterpLexSegment::Expr {
+                            raw_expr,
+                            format_spec,
+                            line,
+                            col,
+                        } => {
+                            let seg_span = Span::new(line, col, raw_expr.len().max(1));
+                            if let Some(ref spec) = format_spec {
+                                if !is_valid_format_spec(spec) {
+                                    return Err(Diagnostic::error_with_details(
+                                        "E038",
+                                        ErrorKind::FormatError,
+                                        format!("Некорректный спецификатор формата ':{}' в интерполяции", spec),
+                                        "Допустимые спецификаторы: .N, 0N, x, X, b, o, e, E, f, d, s, >N, <N, ^N (например :.2, :05, :>10).",
+                                        seg_span,
+                                    ));
+                                }
+                            }
+                            let mut sub_tokens = crate::lexer::tokenize(&raw_expr).map_err(|mut d| {
+                                d.span = seg_span;
+                                d
+                            })?;
+                            for t in &mut sub_tokens {
+                                t.span.line = line;
+                                t.span.column = col.saturating_add(t.span.column.saturating_sub(1));
+                            }
+                            let mut sub_parser = Parser::new(sub_tokens);
+                            let sub_expr = sub_parser.parse_expr().map_err(|mut d| {
+                                d.span = seg_span;
+                                d
+                            })?;
+                            if !sub_parser.is_eof() {
+                                return Err(Diagnostic::error(
+                                    ErrorKind::FormatError,
+                                    format!("Лишние символы в выражении интерполяции '{{{}}}'", raw_expr),
+                                    seg_span,
+                                ));
+                            }
+                            parts.push(InterpPart::Expr {
+                                expr: Box::new(sub_expr),
+                                format_spec,
+                                span: seg_span,
+                            });
+                        }
+                    }
+                }
+                Ok(Expr::InterpString {
+                    parts,
+                    span: tok.span,
+                })
+            }
             TokenKind::SelfKw => {
                 self.advance();
                 Ok(Expr::SelfRef(tok.span))
@@ -3051,9 +4030,12 @@ impl Parser {
                     span: tok.span,
                 })
             }
+            TokenKind::Move => {
+                self.advance();
+                self.parse_lambda_expr(true, tok.span)
+            }
             TokenKind::Ident(name) => {
                 self.advance();
-                // Разбор обобщённого вызова foo<int>(x) или конструктора/варианта Enum::Variant(...)
                 if self.check(&TokenKind::DoubleColon) {
                     self.advance();
                     let (vname, _) = self.expect_ident("Ожидалось имя члена после '::'")?;
@@ -3068,6 +4050,33 @@ impl Parser {
                     }
                     return Ok(Expr::Ident(full_name, tok.span));
                 }
+                if self.allow_struct_lit
+                    && self.check(&TokenKind::LBrace)
+                    && ((matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                        && matches!(self.peek_at(2).kind, TokenKind::Colon))
+                        || matches!(self.peek_at(1).kind, TokenKind::RBrace))
+                {
+                    self.advance();
+                    let mut fields = Vec::new();
+                    while !self.check(&TokenKind::RBrace) && !self.is_eof() {
+                        let (fname, _) =
+                            self.expect_ident("Ожидалось имя поля в литерале структуры")?;
+                        self.expect(TokenKind::Colon, "Ожидалось ':' после имени поля структуры")?;
+                        let fval = self.parse_expr()?;
+                        fields.push((fname, fval));
+                        if self.check(&TokenKind::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RBrace, "Ожидалась '}' для закрытия литерала структуры")?;
+                    return Ok(Expr::StructLit {
+                        type_name: name,
+                        fields,
+                        span: tok.span,
+                    });
+                }
                 if self.check(&TokenKind::LParen) {
                     let args = self.parse_arg_list()?;
                     Ok(Expr::Call {
@@ -3081,38 +4090,29 @@ impl Parser {
             }
             TokenKind::LParen => {
                 if self.looks_like_lambda() {
-                    let params = self.parse_params(true)?;
-                    let return_type = if self.check(&TokenKind::Colon) {
-                        self.advance();
-                        Some(self.parse_type()?)
-                    } else {
-                        None
-                    };
-                    self.expect(TokenKind::FatArrow, "Ожидалось '=>' в лямбда-выражении")?;
-                    if self.check(&TokenKind::SealOpen) || self.check(&TokenKind::LBrace) {
-                        let body = self.parse_flex_block()?;
-                        Ok(Expr::Lambda {
-                            params,
-                            return_type,
-                            body,
-                            expr_body: None,
-                            span: tok.span,
-                        })
-                    } else {
-                        let e = self.parse_expr()?;
-                        Ok(Expr::Lambda {
-                            params,
-                            return_type,
-                            body: Vec::new(),
-                            expr_body: Some(Box::new(e)),
-                            span: tok.span,
-                        })
-                    }
+                    self.parse_lambda_expr(false, tok.span)
                 } else {
                     self.advance();
+                    if self.check(&TokenKind::RParen) {
+                        self.advance();
+                        return Ok(Expr::TupleLit(Vec::new(), tok.span));
+                    }
                     let inner = self.parse_expr()?;
-                    self.expect(TokenKind::RParen, "Ожидалась ')' после выражения в скобках")?;
-                    Ok(inner)
+                    if self.check(&TokenKind::Comma) {
+                        let mut elems = vec![inner];
+                        while self.check(&TokenKind::Comma) {
+                            self.advance();
+                            if self.check(&TokenKind::RParen) {
+                                break;
+                            }
+                            elems.push(self.parse_expr()?);
+                        }
+                        self.expect(TokenKind::RParen, "Ожидалась ')' для закрытия кортежа")?;
+                        Ok(Expr::TupleLit(elems, tok.span))
+                    } else {
+                        self.expect(TokenKind::RParen, "Ожидалась ')' после выражения в скобках")?;
+                        Ok(inner)
+                    }
                 }
             }
             TokenKind::LBracket => {
@@ -3162,6 +4162,71 @@ impl Parser {
             )),
         }
     }
+
+    fn parse_lambda_expr(&mut self, is_move: bool, span: Span) -> MlgResult<Expr> {
+        let params = self.parse_params(true)?;
+        let return_type = if self.check(&TokenKind::Colon) || self.check(&TokenKind::Arrow) {
+            self.advance();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        self.expect(TokenKind::FatArrow, "Ожидалось '=>' в лямбда-выражении")?;
+        if self.check(&TokenKind::SealOpen) || self.check(&TokenKind::LBrace) {
+            let body = self.parse_flex_block()?;
+            Ok(Expr::Lambda {
+                is_move,
+                params,
+                return_type,
+                body,
+                expr_body: None,
+                span,
+            })
+        } else {
+            let e = self.parse_expr()?;
+            Ok(Expr::Lambda {
+                is_move,
+                params,
+                return_type,
+                body: Vec::new(),
+                expr_body: Some(Box::new(e)),
+                span,
+            })
+        }
+    }
+}
+
+pub fn is_valid_format_spec(spec: &str) -> bool {
+    if spec.is_empty() {
+        return true;
+    }
+    let bytes = spec.as_bytes();
+    let mut i = 0usize;
+    if matches!(bytes[0], b'<' | b'>' | b'^') {
+        i += 1;
+    }
+    if i < bytes.len() && matches!(bytes[i], b'+' | b'-' | b'#') {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'0' {
+        i += 1;
+    }
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        if i >= bytes.len() || !bytes[i].is_ascii_digit() {
+            return false;
+        }
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    if i < bytes.len() && matches!(bytes[i], b'x' | b'X' | b'b' | b'o' | b'e' | b'E' | b'f' | b'd' | b's') {
+        i += 1;
+    }
+    i == bytes.len()
 }
 
 #[cfg(test)]

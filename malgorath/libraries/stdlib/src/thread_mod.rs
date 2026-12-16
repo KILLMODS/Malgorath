@@ -95,6 +95,25 @@ impl ThreadSharedState {
         })
     }
 
+    pub fn recv_timeout(&self, chan_id: u64, ms: u64, span: Span) -> MlgResult<Option<SendValue>> {
+        let rx_arc = {
+            let map = self.receivers.lock().unwrap_or_else(|e| e.into_inner());
+            map.get(&chan_id).cloned()
+        };
+        let Some(rx_arc) = rx_arc else {
+            return Err(Diagnostic::error(
+                ErrorKind::RuntimeError,
+                format!("Канал #{} не найден", chan_id),
+                span,
+            ));
+        };
+        let guard = rx_arc.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.recv_timeout(Duration::from_millis(ms)) {
+            Ok(v) => Ok(Some(v)),
+            Err(_) => Ok(None),
+        }
+    }
+
     pub fn try_recv(&self, chan_id: u64, span: Span) -> MlgResult<Option<SendValue>> {
         let rx_arc = {
             let map = self.receivers.lock().unwrap_or_else(|e| e.into_inner());
@@ -110,8 +129,7 @@ impl ThreadSharedState {
         let guard = rx_arc.lock().unwrap_or_else(|e| e.into_inner());
         match guard.try_recv() {
             Ok(v) => Ok(Some(v)),
-            Err(mpsc::TryRecvError::Empty) => Ok(None),
-            Err(mpsc::TryRecvError::Disconnected) => Ok(None),
+            Err(mpsc::TryRecvError::Empty) | Err(mpsc::TryRecvError::Disconnected) => Ok(None),
         }
     }
 
@@ -209,9 +227,25 @@ impl ThreadRegistry {
             )),
         }
     }
+
+    pub fn is_finished(&self, id: u64) -> bool {
+        self.threads
+            .get(&id)
+            .map(|h| h.is_finished())
+            .unwrap_or(true)
+    }
+
+    pub fn join_all(&mut self, span: Span) -> MlgResult<usize> {
+        let ids: Vec<u64> = self.threads.keys().copied().collect();
+        let count = ids.len();
+        for id in ids {
+            let _ = self.join_thread(id, span)?;
+        }
+        Ok(count)
+    }
 }
 
-/// Диспетчер не-VM методов модуля `Thread->>...` (`spawn` и `join` обрабатываются ВМ с замыканиями/функциями).
+/// Диспетчер не-VM методов модуля `Thread. ...` (`spawn`, `join`, `await` поддерживаются ВМ).
 pub fn call_thread_basic(
     reg: &mut ThreadRegistry,
     method: &str,
@@ -223,7 +257,7 @@ pub fn call_thread_basic(
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>sleep_ms ожидает 1 аргумент (миллисекунды)",
+                    "Thread.sleep_ms ожидает 1 аргумент (миллисекунды)",
                     span,
                 ));
             }
@@ -233,11 +267,29 @@ pub fn call_thread_basic(
             }
             Ok(Value::Void)
         }
+        "sleep" => {
+            if args.len() != 1 {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Thread.sleep ожидает 1 аргумент (секунды: double)",
+                    span,
+                ));
+            }
+            let secs = args[0].as_f64(span)?;
+            if secs.is_finite() && secs > 0.0 {
+                std::thread::sleep(Duration::from_secs_f64(secs));
+            }
+            Ok(Value::Void)
+        }
+        "yield_now" => {
+            std::thread::yield_now();
+            Ok(Value::Void)
+        }
         "channel" => {
             if !args.is_empty() {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>channel не принимает аргументов",
+                    "Thread.channel не принимает аргументов",
                     span,
                 ));
             }
@@ -247,7 +299,7 @@ pub fn call_thread_basic(
             if args.len() != 2 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>send ожидает 2 аргумента (channel, value)",
+                    "Thread.send ожидает 2 аргумента (channel, value)",
                     span,
                 ));
             }
@@ -263,7 +315,7 @@ pub fn call_thread_basic(
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>recv ожидает 1 аргумент (channel)",
+                    "Thread.recv ожидает 1 аргумент (channel)",
                     span,
                 ));
             }
@@ -274,11 +326,29 @@ pub fn call_thread_basic(
             let sv = reg.shared.recv(cid, span)?;
             Ok(Value::from_send_value(sv))
         }
+        "recv_timeout" => {
+            if args.len() != 2 {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Thread.recv_timeout ожидает 2 аргумента (channel, timeout_ms)",
+                    span,
+                ));
+            }
+            let cid = match &args[0] {
+                Value::ChannelHandle(id) => *id,
+                other => other.as_u64(span)?,
+            };
+            let ms = args[1].as_i64(span)?.max(0) as u64;
+            let opt = reg.shared.recv_timeout(cid, ms, span)?;
+            Ok(Value::OptionVal(
+                opt.map(|sv| Box::new(Value::from_send_value(sv))),
+            ))
+        }
         "try_recv" => {
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>try_recv ожидает 1 аргумент (channel)",
+                    "Thread.try_recv ожидает 1 аргумент (channel)",
                     span,
                 ));
             }
@@ -295,7 +365,7 @@ pub fn call_thread_basic(
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>mutex_new ожидает 1 аргумент (начальное значение)",
+                    "Thread.mutex_new ожидает 1 аргумент (начальное значение)",
                     span,
                 ));
             }
@@ -306,7 +376,7 @@ pub fn call_thread_basic(
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>mutex_get ожидает 1 аргумент (mutex)",
+                    "Thread.mutex_get ожидает 1 аргумент (mutex)",
                     span,
                 ));
             }
@@ -321,7 +391,7 @@ pub fn call_thread_basic(
             if args.len() != 2 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>mutex_set ожидает 2 аргумента (mutex, new_value)",
+                    "Thread.mutex_set ожидает 2 аргумента (mutex, new_value)",
                     span,
                 ));
             }
@@ -339,23 +409,41 @@ pub fn call_thread_basic(
                 .unwrap_or(1);
             Ok(Value::Int(count))
         }
-        "join" => {
+        "is_finished" => {
             if args.len() != 1 {
                 return Err(Diagnostic::error(
                     ErrorKind::TypeError,
-                    "Thread->>join ожидает 1 аргумент (thread_handle)",
+                    "Thread.is_finished ожидает 1 аргумент (thread_handle)",
                     span,
                 ));
             }
             let tid = match &args[0] {
-                Value::ThreadHandle(id) => *id,
+                Value::ThreadHandle(id) | Value::TaskHandle(id) => *id,
+                other => other.as_u64(span)?,
+            };
+            Ok(Value::Bool(reg.is_finished(tid)))
+        }
+        "join" | "await" => {
+            if args.len() != 1 {
+                return Err(Diagnostic::error(
+                    ErrorKind::TypeError,
+                    "Thread.join ожидает 1 аргумент (thread_handle)",
+                    span,
+                ));
+            }
+            let tid = match &args[0] {
+                Value::ThreadHandle(id) | Value::TaskHandle(id) => *id,
                 other => other.as_u64(span)?,
             };
             reg.join_thread(tid, span)
         }
+        "join_all" => {
+            let n = reg.join_all(span)?;
+            Ok(Value::Int(n as i64))
+        }
         _ => Err(Diagnostic::error(
             ErrorKind::RuntimeError,
-            format!("Неизвестный метод 'Thread->>{}'", method),
+            format!("Неизвестный метод 'Thread.{}'", method),
             span,
         )),
     }

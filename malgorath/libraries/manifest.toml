@@ -1,7 +1,7 @@
-# Реестр стандартных и платформенных библиотек Malgorath v3.3
+# Реестр стандартных и платформенных библиотек Malgorath v3.4
 
 [workspace]
-version = "3.3.0"
+version = "3.4.0"
 
 [libraries.Algebra]
 version = "1.0"
@@ -42,7 +42,7 @@ default_purity = "pure"
 [libraries.SystemCore]
 version = "1.0"
 crate = "malgorath-stdlib"
-module = "System"
+module = "SystemCore"
 spec = "specs/SystemCore.mlg"
 arch = "universal"
 min_clearance = "kernel"
@@ -73,7 +73,7 @@ module = "Data"
 spec = "specs/Data.mlg"
 arch = "universal"
 min_clearance = "user"
-default_purity = "pure"
+default_purity = "io"
 
 [libraries.Random]
 version = "1.0"
@@ -90,7 +90,7 @@ crate = "malgorath-stdlib"
 module = "Net"
 spec = "specs/Net.mlg"
 arch = "universal"
-min_clearance = "kernel"
+min_clearance = "user"
 default_purity = "io"
 
 [libraries.Thread]
@@ -152,7 +152,7 @@ default_purity = "sys"
 [libraries.OS]
 version = "1.0"
 crate = "malgorath-os"
-module = "OS"
+module = "OS, Control"
 spec = "specs/OS.mlg"
 arch = "universal"
 min_clearance = "root"
@@ -271,6 +271,51 @@ version = "1.0"
 crate = "malgorath-gui"
 module = "Gui"
 spec = "specs/Gui.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Args]
+version = "1.0"
+crate = "malgorath-args"
+module = "Args"
+spec = "specs/Args.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Audio]
+version = "1.0"
+crate = "malgorath-audio"
+module = "Audio"
+spec = "specs/Audio.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Archive]
+version = "1.0"
+crate = "malgorath-archive"
+module = "Archive"
+spec = "specs/Archive.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Test]
+version = "1.0"
+crate = "malgorath-test"
+module = "Test"
+spec = "specs/Test.mlg"
+arch = "universal"
+min_clearance = "user"
+default_purity = "io"
+
+[libraries.Arrow]
+version = "1.0"
+crate = "malgorath-arrow"
+module = "Arrow"
+spec = "specs/Arrow.mlg"
 arch = "universal"
 min_clearance = "user"
 default_purity = "io"

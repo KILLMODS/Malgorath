@@ -4,8 +4,11 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Библиотека управления ОС с проверкой прав администратора (root) для Malgorath v3.3"
+description = "Библиотека управления ОС и подсистема OS.Control (мышь, клавиатура, окна, экран, ADB) с #[clearance(root)] для Malgorath v3.4"
 
 [dependencies]
 malgorath-stdlib = { path = "../stdlib" }
 sysinfo.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

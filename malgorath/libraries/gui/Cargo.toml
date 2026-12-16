@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Базовый графический интерфейс Windows (окна, кнопки, поля ввода, диалоги файлов и сообщения) для Malgorath v3.3"
+description = "Кроссплатформенный графический интерфейс (Windows Win32 и Unix winit+softbuffer) для Malgorath v3.4"
 
 [dependencies]
 malgorath-stdlib = { path = "../stdlib" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+winit.workspace = true
+softbuffer.workspace = true

@@ -317,6 +317,9 @@ pub fn call_file(
         "create_dir" | "mkdir" => file_create_dir(&args, clearance, span),
         "list_dir" => file_list_dir(&args, span),
         "walk_dir" => file_walk_dir(&args, span),
+        "copy_dir" => file_copy_dir(&args, clearance, span),
+        "watch_snapshot" => file_watch_snapshot(&args, span),
+        "watch_diff" => file_watch_diff(&args, span),
         "remove_dir_all" => file_remove_dir_all(&args, clearance, span),
         "temp_file" => file_temp_file(&args, span),
         "temp_dir" => file_temp_dir(&args, span),
@@ -1768,7 +1771,7 @@ fn file_walk_dir(args: &[Value], span: Span) -> MlgResult<Value> {
     if args.len() != 1 {
         return Err(Diagnostic::error(
             ErrorKind::TypeError,
-            "File->>walk_dir ожидает 1 аргумент (path)",
+            "File.walk_dir ожидает 1 аргумент (path)",
             span,
         ));
     }
@@ -1778,6 +1781,125 @@ fn file_walk_dir(args: &[Value], span: Span) -> MlgResult<Value> {
         Ok(()) => Ok(ok_val(Value::Array(Rc::new(RefCell::new(out))))),
         Err(e) => Ok(format_io_error("Ошибка обхода каталога", &path, &e)),
     }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> io::Result<u64> {
+    fs::create_dir_all(dst)?;
+    let mut count = 0u64;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            count += copy_dir_recursive(&from, &to)?;
+        } else if ty.is_file() {
+            fs::copy(&from, &to)?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn file_copy_dir(args: &[Value], clearance: ClearanceLevel, span: Span) -> MlgResult<Value> {
+    if args.len() != 2 {
+        return Err(Diagnostic::error(
+            ErrorKind::TypeError,
+            "File.copy_dir ожидает 2 аргумента (src_dir, dst_dir)",
+            span,
+        ));
+    }
+    let src = args[0].as_string(span)?;
+    let dst = args[1].as_string(span)?;
+    check_write_clearance(&dst, clearance, span)?;
+    match copy_dir_recursive(Path::new(&src), Path::new(&dst)) {
+        Ok(cnt) => Ok(ok_val(Value::Int(cnt as i64))),
+        Err(e) => Ok(format_io_error("Ошибка копирования каталога", &src, &e)),
+    }
+}
+
+fn collect_snapshot(dir: &Path, prefix: &Path, out: &mut BTreeMap<String, Value>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let rel = path.strip_prefix(prefix).unwrap_or(&path);
+        let key = rel.to_string_lossy().replace('\\', "/");
+        let meta = entry.metadata()?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        if meta.is_file() {
+            out.insert(key, Value::String(format!("{}:{}", meta.len(), mtime)));
+        } else if meta.is_dir() && !meta.file_type().is_symlink() {
+            collect_snapshot(&path, prefix, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn file_watch_snapshot(args: &[Value], span: Span) -> MlgResult<Value> {
+    if args.len() != 1 {
+        return Err(Diagnostic::error(
+            ErrorKind::TypeError,
+            "File.watch_snapshot ожидает 1 аргумент (dir_path)",
+            span,
+        ));
+    }
+    let dir = args[0].as_string(span)?;
+    let mut map = BTreeMap::new();
+    let root = Path::new(&dir);
+    match collect_snapshot(root, root, &mut map) {
+        Ok(()) => Ok(ok_val(Value::Map(Rc::new(RefCell::new(map))))),
+        Err(e) => Ok(format_io_error("Ошибка снимка каталога", &dir, &e)),
+    }
+}
+
+fn file_watch_diff(args: &[Value], span: Span) -> MlgResult<Value> {
+    if args.len() != 2 {
+        return Err(Diagnostic::error(
+            ErrorKind::TypeError,
+            "File.watch_diff ожидает 2 аргумента (prev_snapshot, dir_path)",
+            span,
+        ));
+    }
+    let Value::Map(prev_map) = &args[0] else {
+        return Err(Diagnostic::error(
+            ErrorKind::TypeError,
+            "Первый аргумент File.watch_diff должен быть картой снимка",
+            span,
+        ));
+    };
+    let dir = args[1].as_string(span)?;
+    let mut cur_map = BTreeMap::new();
+    let root = Path::new(&dir);
+    if let Err(e) = collect_snapshot(root, root, &mut cur_map) {
+        return Ok(format_io_error("Ошибка наблюдения каталога", &dir, &e));
+    }
+    let prev = prev_map.borrow();
+    let mut added = Vec::new();
+    let mut modified = Vec::new();
+    let mut removed = Vec::new();
+    for (k, v) in &cur_map {
+        match prev.get(k) {
+            None => added.push(Value::String(k.clone())),
+            Some(pv) if pv != v => modified.push(Value::String(k.clone())),
+            _ => {}
+        }
+    }
+    for k in prev.keys() {
+        if !cur_map.contains_key(k) {
+            removed.push(Value::String(k.clone()));
+        }
+    }
+    let mut res = BTreeMap::new();
+    res.insert("added".to_string(), Value::Array(Rc::new(RefCell::new(added))));
+    res.insert("modified".to_string(), Value::Array(Rc::new(RefCell::new(modified))));
+    res.insert("removed".to_string(), Value::Array(Rc::new(RefCell::new(removed))));
+    res.insert("snapshot".to_string(), Value::Map(Rc::new(RefCell::new(cur_map))));
+    Ok(ok_val(Value::Map(Rc::new(RefCell::new(res)))))
 }
 
 fn file_remove_dir_all(args: &[Value], clearance: ClearanceLevel, span: Span) -> MlgResult<Value> {

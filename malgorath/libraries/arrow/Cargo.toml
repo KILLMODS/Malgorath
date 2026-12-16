@@ -1,0 +1,10 @@
+[package]
+name = "malgorath-arrow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+image.workspace = true
+rand.workspace = true

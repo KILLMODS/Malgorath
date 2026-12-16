@@ -102,7 +102,7 @@ impl ParamMode {
     }
 }
 
-/// Система типов языка Malgorath v3.3.
+/// Система типов языка Malgorath v3.4.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MlgType {
     Int,
@@ -129,6 +129,7 @@ pub enum MlgType {
     FileHandle,
     Bytes,
     Array(Box<MlgType>),
+    Tuple(Vec<MlgType>),
     Map(Box<MlgType>, Box<MlgType>),
     Set(Box<MlgType>),
     Stack(Box<MlgType>),
@@ -143,11 +144,18 @@ pub enum MlgType {
     Rune(String),
     Struct(String),
     Enum(String),
+    TraitObj(String),
     Generic(String),
     BigInt,
     Ratio,
     Decimal,
     Closure,
+    FnType {
+        params: Vec<MlgType>,
+        ret: Box<MlgType>,
+        purity: Option<PurityLevel>,
+        clearance: Option<ClearanceLevel>,
+    },
     FuncRef,
     Any,
 }
@@ -179,6 +187,10 @@ impl MlgType {
             MlgType::FileHandle => "FileHandle".to_string(),
             MlgType::Bytes => "bytes".to_string(),
             MlgType::Array(inner) => format!("array<{}>", inner.display_name()),
+            MlgType::Tuple(elems) => {
+                let parts: Vec<String> = elems.iter().map(|t| t.display_name()).collect();
+                format!("({})", parts.join(", "))
+            }
             MlgType::Map(k, v) => format!("map<{}, {}>", k.display_name(), v.display_name()),
             MlgType::Set(inner) => format!("set<{}>", inner.display_name()),
             MlgType::Stack(inner) => format!("stack<{}>", inner.display_name()),
@@ -195,11 +207,37 @@ impl MlgType {
                 format!("result<{}, {}>", ok.display_name(), err.display_name())
             }
             MlgType::Rune(name) | MlgType::Struct(name) | MlgType::Enum(name) => name.clone(),
+            MlgType::TraitObj(name) => format!("dyn {}", name),
             MlgType::Generic(g) => g.clone(),
             MlgType::BigInt => "bigint".to_string(),
             MlgType::Ratio => "ratio".to_string(),
             MlgType::Decimal => "decimal".to_string(),
             MlgType::Closure => "fn".to_string(),
+            MlgType::FnType {
+                params,
+                ret,
+                purity,
+                clearance,
+            } => {
+                let p: Vec<String> = params.iter().map(|t| t.display_name()).collect();
+                let mut mods = Vec::new();
+                if let Some(pu) = purity {
+                    mods.push(format!("purity: {}", pu.as_str()));
+                }
+                if let Some(cl) = clearance {
+                    mods.push(format!("clearance: {}", cl.as_str()));
+                }
+                if mods.is_empty() {
+                    format!("fn({}) -> {}", p.join(", "), ret.display_name())
+                } else {
+                    format!(
+                        "fn[{}]({}) -> {}",
+                        mods.join(", "),
+                        p.join(", "),
+                        ret.display_name()
+                    )
+                }
+            }
             MlgType::FuncRef => "seal_ref".to_string(),
             MlgType::Any => "any".to_string(),
         }
@@ -230,11 +268,15 @@ impl MlgType {
     }
 
     pub fn is_comparable(&self) -> bool {
-        self.is_numeric()
-            || matches!(
-                self,
-                MlgType::Bool | MlgType::Char | MlgType::String | MlgType::Enum(_) | MlgType::Any
-            )
+        match self {
+            MlgType::Bool
+            | MlgType::Char
+            | MlgType::String
+            | MlgType::Enum(_)
+            | MlgType::Any => true,
+            MlgType::Tuple(elems) => elems.iter().all(|e| e.is_comparable()),
+            _ => self.is_numeric(),
+        }
     }
 
     pub fn requires_heap_or_arena(&self) -> bool {
@@ -254,6 +296,7 @@ impl MlgType {
                 | MlgType::LinkedList(_)
                 | MlgType::Bitset
                 | MlgType::Rune(_)
+                | MlgType::TraitObj(_)
                 | MlgType::BigInt
                 | MlgType::Ratio
                 | MlgType::Decimal
@@ -265,11 +308,13 @@ impl MlgType {
             self,
             MlgType::Option(_)
                 | MlgType::Result(_, _)
+                | MlgType::Tuple(_)
                 | MlgType::Any
                 | MlgType::Struct(_)
                 | MlgType::Enum(_)
                 | MlgType::Generic(_)
                 | MlgType::Closure
+                | MlgType::FnType { .. }
         )
     }
 }
@@ -285,14 +330,98 @@ pub struct VaultBinding {
 pub struct GenericParam {
     pub name: String,
     pub bound: Option<String>,
+    pub bounds: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhereBound {
+    pub type_param: String,
+    pub bounds: Vec<String>,
     pub span: Span,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IncludeDirective {
     pub visibility: Visibility,
+    pub is_pkg: bool,
     pub path: String,
     pub alias: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UseDirective {
+    pub visibility: Visibility,
+    pub path: Vec<String>,
+    pub alias: Option<String>,
+    pub glob: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypeAliasDef {
+    pub name: String,
+    pub visibility: Visibility,
+    pub doc: Option<String>,
+    pub type_params: Vec<GenericParam>,
+    pub target: MlgType,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NamespaceDef {
+    pub name: String,
+    pub visibility: Visibility,
+    pub doc: Option<String>,
+    pub items: Vec<TopLevelItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraitConstDecl {
+    pub name: String,
+    pub ty: MlgType,
+    pub default_expr: Option<Expr>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraitMethodSig {
+    pub name: String,
+    pub doc: Option<String>,
+    pub type_params: Vec<GenericParam>,
+    pub purity: PurityLevel,
+    pub max_depth: usize,
+    pub params: Vec<Param>,
+    pub return_type: MlgType,
+    pub default_body: Option<Vec<Stmt>>,
+    pub is_static: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraitDef {
+    pub name: String,
+    pub visibility: Visibility,
+    pub doc: Option<String>,
+    pub type_params: Vec<GenericParam>,
+    pub super_traits: Vec<String>,
+    pub where_bounds: Vec<WhereBound>,
+    pub consts: Vec<TraitConstDecl>,
+    pub methods: Vec<TraitMethodSig>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImplDef {
+    pub trait_name: Option<String>,
+    pub target_type: String,
+    pub type_params: Vec<GenericParam>,
+    pub where_bounds: Vec<WhereBound>,
+    pub doc: Option<String>,
+    pub consts: Vec<ConstDef>,
+    pub methods: Vec<SealDef>,
     pub span: Span,
 }
 
@@ -340,12 +469,14 @@ pub struct ConstDef {
     pub doc: Option<String>,
     pub ty: MlgType,
     pub expr: Expr,
+    pub is_static: bool,
     pub span: Span,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Program {
     pub lang_version: String,
+    pub is_concise_prologue: bool,
     pub entry_name: String,
     pub entry_span: Span,
     pub bindings: Vec<VaultBinding>,
@@ -355,12 +486,18 @@ pub struct Program {
     pub budget_span: Span,
     pub manual_memory: bool,
     pub includes: Vec<IncludeDirective>,
+    pub uses: Vec<UseDirective>,
     pub items: Vec<TopLevelItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TopLevelItem {
     Include(IncludeDirective),
+    Use(UseDirective),
+    TypeAlias(TypeAliasDef),
+    Namespace(NamespaceDef),
+    Trait(TraitDef),
+    Impl(ImplDef),
     Enum(EnumDef),
     Struct(StructDef),
     Const(ConstDef),
@@ -383,6 +520,8 @@ pub struct Param {
 pub struct RuneField {
     pub visibility: Visibility,
     pub mutability: Mutability,
+    pub is_static: bool,
+    pub is_const: bool,
     pub name: String,
     pub ty: MlgType,
     pub default_expr: Option<Expr>,
@@ -402,6 +541,7 @@ pub struct RuneInvariant {
 pub struct RuneDef {
     pub name: String,
     pub type_params: Vec<GenericParam>,
+    pub where_bounds: Vec<WhereBound>,
     pub doc: Option<String>,
     pub constructor_params: Vec<Param>,
     pub parent: Option<String>,
@@ -418,7 +558,9 @@ pub struct SealDef {
     pub visibility: Visibility,
     pub doc: Option<String>,
     pub is_test: bool,
+    pub is_static: bool,
     pub type_params: Vec<GenericParam>,
+    pub where_bounds: Vec<WhereBound>,
     pub clearance: Option<ClearanceLevel>,
     pub is_danger: bool,
     pub danger_clearance: Option<ClearanceLevel>,
@@ -455,6 +597,7 @@ pub enum LoopKind {
     },
     Each {
         var_name: String,
+        extra_vars: Vec<String>,
         iterable: Expr,
     },
     Infinite,
@@ -470,6 +613,12 @@ pub enum MatchPattern {
         inclusive: bool,
     },
     Or(Vec<MatchPattern>),
+    Tuple(Vec<MatchPattern>),
+    StructPat {
+        name: String,
+        fields: Vec<(String, MatchPattern)>,
+        span: Span,
+    },
     SomeBind(String),
     NonePat,
     OkBind(String),
@@ -502,9 +651,18 @@ pub enum Stmt {
         mem_tier: Option<MemoryTier>,
         span: Span,
     },
+    DestructureDecl {
+        visibility: Visibility,
+        mutability: Mutability,
+        names: Vec<String>,
+        ty: Option<MlgType>,
+        expr: Expr,
+        span: Span,
+    },
     ConstDecl(ConstDef),
     EnumDecl(EnumDef),
     StructDecl(StructDef),
+    TypeAliasDecl(TypeAliasDef),
     Assign {
         target: AssignTarget,
         expr: Expr,
@@ -579,6 +737,7 @@ impl Stmt {
     pub fn span(&self) -> Span {
         match self {
             Stmt::VarDecl { span, .. }
+            | Stmt::DestructureDecl { span, .. }
             | Stmt::Assign { span, .. }
             | Stmt::ExprStmt { span, .. }
             | Stmt::Branch { span, .. }
@@ -596,6 +755,7 @@ impl Stmt {
             Stmt::ConstDecl(c) => c.span,
             Stmt::EnumDecl(e) => e.span,
             Stmt::StructDecl(s) => s.span,
+            Stmt::TypeAliasDecl(t) => t.span,
         }
     }
 }
@@ -662,16 +822,36 @@ pub enum UnaryOp {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum InterpPart {
+    Literal(String),
+    Expr {
+        expr: Box<Expr>,
+        format_spec: Option<String>,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Expr {
     Int(i64, Span),
     Float(f64, Span),
     Bool(bool, Span),
     Char(char, Span),
     String(String, Span),
+    InterpString {
+        parts: Vec<InterpPart>,
+        span: Span,
+    },
     Ident(String, Span),
     SelfRef(Span),
     ArrayLit(Vec<Expr>, Span),
+    TupleLit(Vec<Expr>, Span),
     MapLit(Vec<(Expr, Expr)>, Span),
+    StructLit {
+        type_name: String,
+        fields: Vec<(String, Expr)>,
+        span: Span,
+    },
     NamedArg {
         name: String,
         value: Box<Expr>,
@@ -684,6 +864,7 @@ pub enum Expr {
         span: Span,
     },
     Lambda {
+        is_move: bool,
         params: Vec<Param>,
         return_type: Option<MlgType>,
         body: Vec<Stmt>,
@@ -761,8 +942,11 @@ impl Expr {
             | Expr::Ident(_, s)
             | Expr::SelfRef(s)
             | Expr::ArrayLit(_, s)
+            | Expr::TupleLit(_, s)
             | Expr::MapLit(_, s) => *s,
-            Expr::NamedArg { span, .. }
+            Expr::InterpString { span, .. }
+            | Expr::StructLit { span, .. }
+            | Expr::NamedArg { span, .. }
             | Expr::RangeExpr { span, .. }
             | Expr::Lambda { span, .. }
             | Expr::Unary { span, .. }

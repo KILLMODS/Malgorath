@@ -1,0 +1,10 @@
+[package]
+name = "malgorath-test"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Фреймворк тестирования Test (утверждения, skip, группы, временные файлы, моки, отчёты) для Malgorath v3.4"
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }

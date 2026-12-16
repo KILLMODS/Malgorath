@@ -1,0 +1,10 @@
+[package]
+name = "malgorath-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+malgorath-stdlib = { path = "../stdlib" }
+rodio.workspace = true
+rand.workspace = true

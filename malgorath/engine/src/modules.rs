@@ -85,7 +85,12 @@ fn load_module_recursive(
     symbol_files: &mut HashMap<String, String>,
     loaded_files: &mut Vec<String>,
 ) -> MlgResult<()> {
-    let raw_target = base_dir.join(&inc.path);
+    let raw_target = if inc.is_pkg {
+        let project_root = find_project_root(base_dir);
+        crate::pkg::resolve_package_entry(&project_root, &inc.path)?
+    } else {
+        base_dir.join(&inc.path)
+    };
     let canonical = std::fs::canonicalize(&raw_target).unwrap_or_else(|_| raw_target.clone());
 
     if active_stack.contains(&canonical) {
@@ -143,7 +148,40 @@ fn load_module_recursive(
     let alias_opt = inc.alias.as_deref();
     for item in sub_program.items {
         match item {
-            TopLevelItem::Include(_) => {}
+            TopLevelItem::Include(_) | TopLevelItem::Use(_) => {}
+            TopLevelItem::TypeAlias(mut t) => {
+                if t.visibility == Visibility::Locked {
+                    continue;
+                }
+                if let Some(alias) = alias_opt {
+                    t.name = format!("{}::{}", alias, t.name);
+                }
+                symbol_files.insert(t.name.clone(), display_path.clone());
+                out_items.push(TopLevelItem::TypeAlias(t));
+            }
+            TopLevelItem::Namespace(mut ns) => {
+                if ns.visibility == Visibility::Locked {
+                    continue;
+                }
+                if let Some(alias) = alias_opt {
+                    ns.name = format!("{}::{}", alias, ns.name);
+                }
+                symbol_files.insert(ns.name.clone(), display_path.clone());
+                out_items.push(TopLevelItem::Namespace(ns));
+            }
+            TopLevelItem::Trait(mut tr) => {
+                if tr.visibility == Visibility::Locked {
+                    continue;
+                }
+                if let Some(alias) = alias_opt {
+                    tr.name = format!("{}::{}", alias, tr.name);
+                }
+                symbol_files.insert(tr.name.clone(), display_path.clone());
+                out_items.push(TopLevelItem::Trait(tr));
+            }
+            TopLevelItem::Impl(imp) => {
+                out_items.push(TopLevelItem::Impl(imp));
+            }
             TopLevelItem::Const(mut c) => {
                 if c.visibility == Visibility::Locked {
                     continue;
@@ -220,8 +258,6 @@ fn load_module_recursive(
                 }));
             }
             TopLevelItem::Stmt(other) => {
-                // Исполняемые операторы верхнего уровня в библиотечных модулях не переносятся,
-                // кроме объявлений переменных, констант, enum и struct.
                 let _ = other;
             }
         }
@@ -229,6 +265,21 @@ fn load_module_recursive(
 
     active_stack.pop();
     Ok(())
+}
+
+fn find_project_root(start: &Path) -> PathBuf {
+    let mut cur = start.to_path_buf();
+    for _ in 0..8 {
+        if cur.join("mlg.toml").exists() {
+            return cur;
+        }
+        if let Some(p) = cur.parent() {
+            cur = p.to_path_buf();
+        } else {
+            break;
+        }
+    }
+    start.to_path_buf()
 }
 
 fn register_item_file(
@@ -242,6 +293,15 @@ fn register_item_file(
         None => n.to_string(),
     };
     match item {
+        TopLevelItem::TypeAlias(t) => {
+            symbol_files.insert(qualify(&t.name), file.to_string());
+        }
+        TopLevelItem::Namespace(n) => {
+            symbol_files.insert(qualify(&n.name), file.to_string());
+        }
+        TopLevelItem::Trait(t) => {
+            symbol_files.insert(qualify(&t.name), file.to_string());
+        }
         TopLevelItem::Const(c) => {
             symbol_files.insert(qualify(&c.name), file.to_string());
         }
